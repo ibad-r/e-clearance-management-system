@@ -6,7 +6,6 @@ import { parsePrincipal } from "./employee.auth";
 import {
   questionnaireSnapshotSchema,
   recommendationSchema,
-  unavailableRecommendation,
 } from "./employee.questionnaire";
 import { EmployeeApiError } from "./employee.errors";
 import { caseIdSchema, createCaseSchema, listCasesQuerySchema } from "./employee.schemas";
@@ -27,7 +26,13 @@ import type {
   RecommendationResolver,
 } from "./employee.recommendation";
 
+import type { SequentialConfig } from "./employee.sequential-config";
+import { loadSequentialTemplate, runSequentialVerification } from "./employee.sequential-workflow";
+import { submitSequentialResolution } from "./employee.sequential-resolution";
+import { publicStageStatus, sequentialCaseFields } from "./employee.sequential-view";
+
 export interface EmployeeServiceOptions {
+  sequentialConfig?: SequentialConfig;
   recommendationResolver?: RecommendationResolver;
   generateRequestCode?: () => string;
   questionnaireVersion?: "v1";
@@ -96,6 +101,8 @@ export async function caseViews(database: Executor, rows: CaseRow[]): Promise<Em
     stepOrder: requestStages.stepOrder,
     isRequired: requestStages.isRequired,
     status: requestStages.status,
+    ruleSnapshot: requestStages.ruleSnapshot,
+    verificationSnapshot: requestStages.verificationSnapshot,
     outstandingNote: requestStages.outstandingNote,
     startedAt: requestStages.startedAt,
     lastCheckedAt: requestStages.lastCheckedAt,
@@ -125,18 +132,22 @@ export async function caseViews(database: Executor, rows: CaseRow[]): Promise<Em
   }).from(clearanceIssues)
     .innerJoin(requestStages, eq(requestStages.id, clearanceIssues.requestStageId))
     .where(inArray(requestStages.requestId, ids)).orderBy(asc(clearanceIssues.openedAt), asc(clearanceIssues.id));
-  const certificateRows = await database.select({ id: certificates.id, requestId: certificates.requestId })
+  const certificateRows = await database.select({ id: certificates.id, requestId: certificates.requestId, revokedAt: certificates.revokedAt })
     .from(certificates).where(inArray(certificates.requestId, ids));
 
   return rows.map((row) => {
-    const caseStages = stages.filter((stage) => stage.requestId === row.id).map((stage) => ({
+    const storedStages = stages.filter((stage) => stage.requestId === row.id);
+    const sequentialFields = sequentialCaseFields(row, storedStages,
+      issues.some(issue => issue.requestId === row.id && issue.status === "OPEN"),
+      approvals.some(approval => approval.requestId === row.id));
+    const caseStages = storedStages.map((stage) => ({
       id: stage.id,
       departmentId: stage.departmentId,
       departmentCode: stage.departmentCode,
       departmentName: stage.departmentName,
       stepOrder: stage.stepOrder,
       isRequired: stage.isRequired,
-      status: stage.status,
+      status: publicStageStatus(stage.status, !!sequentialFields),
       outstandingNote: stage.outstandingNote,
       startedAt: timestamp(stage.startedAt),
       lastCheckedAt: timestamp(stage.lastCheckedAt),
@@ -165,6 +176,7 @@ export async function caseViews(database: Executor, rows: CaseRow[]): Promise<Em
       : null;
 
     return {
+      ...sequentialFields,
       questionnaireVersion: questionnaire?.data?.version ?? null,
       questionnaireAnswers: questionnaire?.data?.answers ?? null,
       departmentRecommendation: recommendation?.data ?? null,
@@ -200,12 +212,14 @@ export async function caseViews(database: Executor, rows: CaseRow[]): Promise<Em
         openedAt: issue.openedAt.toISOString(),
         resolvedAt: timestamp(issue.resolvedAt),
       })),
-      certificateId: certificateRows.find((certificate) => certificate.requestId === row.id)?.id ?? null,
+      certificateId: row.status === "COMPLETED" && (!sequentialFields || sequentialFields.certificateEligible)
+        ? certificateRows.find((certificate) => certificate.requestId === row.id && certificate.revokedAt === null)?.id ?? null
+        : null,
       progress: {
         totalStages: caseStages.length,
         clearedStages: caseStages.filter((stage) => stage.status === "CLEARED").length,
-        outstandingStages: caseStages.filter((stage) => stage.status === "OUTSTANDING").length,
-        skippedStages: caseStages.filter((stage) => stage.status === "SKIPPED").length,
+        outstandingStages: caseStages.filter((stage) => stage.status === "OUTSTANDING" || stage.status === "ACTION_REQUIRED").length,
+        skippedStages: caseStages.filter((stage) => stage.status === "SKIPPED" || stage.status === "NOT_APPLICABLE").length,
       },
     };
   });
@@ -248,72 +262,14 @@ export function createEmployeeCaseService(
                 notInArray(clearanceRequests.status, ["COMPLETED", "CANCELLED"]))).limit(1);
             if (existing) throw new EmployeeApiError(409, "ACTIVE_CASE_EXISTS", "An active clearance case already exists");
 
-            if (options.questionnaireVersion !== "v1") {
-              throw new EmployeeApiError(
-                503,
-                "WORKFLOW_CONFIGURATION_INVALID",
-                "Employee questionnaire configuration needs administrator attention",
-              );
-            }
-
-            const questionnaire = {
-              version: options.questionnaireVersion,
-              answers: input.questionnaireAnswers,
-            };
-
-            let recommendation = unavailableRecommendation();
-
-            const proposed = options.recommendationResolver?.(
-              employee.categoryId,
-              questionnaire.answers,
-            );
-
-            if (proposed) {
-              const ids = proposed.departments.map(
-                (item) => item.departmentId,
-              );
-
-              const records = ids.length
-                ? await transaction.select({
-                  id: clearanceDepartments.id,
-                  code: clearanceDepartments.code,
-                  name: clearanceDepartments.name,
-                }).from(clearanceDepartments)
-                  .where(and(
-                    inArray(clearanceDepartments.id, ids),
-                    eq(clearanceDepartments.isActive, true),
-                  )).for("share")
-                : [];
-
-              if (records.length === ids.length) {
-                recommendation = recommendationSchema.parse({
-                  status: "AVAILABLE",
-                  ruleVersion: proposed.ruleVersion,
-                  departments: proposed.departments.map((item) => {
-                    const record = records.find(
-                      (row) => row.id === item.departmentId,
-                    )!;
-
-                    return {
-                      departmentId: record.id,
-                      departmentCode: record.code,
-                      departmentName: record.name,
-                      reason: item.reason,
-                    };
-                  }),
-                });
-              }
-            }
+            const workflow = await loadSequentialTemplate(transaction, employee.categoryId, employee.id, options.sequentialConfig);
             const now = new Date();
             const [created] = await transaction.insert(clearanceRequests).values({
               requestCode: generateRequestCode(),
               employeeId: employee.id,
-              templateId: null,
-              questionnaireSnapshot: questionnaire,
-              departmentRecommendationSnapshot: recommendation,
-              selectionRevision: 0,
+              templateId: workflow.templateId,
               initiatedById: principal.userId,
-              status: "PENDING_HR_VERIFICATION",
+              status: "IN_PROGRESS",
               reasonForLeaving: input.reasonForLeaving,
               lastWorkingDate: input.lastWorkingDate,
               employeeRemarks: input.employeeRemarks ?? null,
@@ -322,23 +278,14 @@ export function createEmployeeCaseService(
               updatedAt: now,
             }).returning();
             if (!created) throw new Error("Clearance request insert did not return a row");
-            // Allowlisted operational metadata only: no free text, tokens or auth rows.
+            await transaction.insert(requestStages).values(workflow.stages.map(stage => ({ ...stage, requestId: created.id })));
             await transaction.insert(auditLogs).values({
-              actorUserId: principal.userId,
-              requestId: created.id,
-              action: "EMPLOYEE_CASE_SUBMITTED",
-              entityType: "clearance_request",
-              entityId: created.id,
-              details: {
-                employeeId: employee.id,
-                questionnaireVersion: questionnaire.version,
-                recommendationStatus: recommendation.status,
-                stageCount: 0,
-                approvalCount: 0,
-                initialStatus: "PENDING_HR_VERIFICATION",
-              },
+              actorUserId: principal.userId, requestId: created.id,
+              action: "EMPLOYEE_CASE_SUBMITTED", entityType: "clearance_request", entityId: created.id,
+              details: { stageCount: 14, approvalCount: 0, initialStatus: "IN_PROGRESS", workflow: "EMPLOYEE_SEQUENTIAL_V1" },
             });
-            const [view] = await caseViews(transaction, [created]);
+            const evaluated = await runSequentialVerification(transaction, created.id);
+            const [view] = await caseViews(transaction, [evaluated]);
             if (!view) throw new Error("Created clearance case could not be read");
             return view;
           }, { isolationLevel: "repeatable read" });
@@ -359,6 +306,18 @@ export function createEmployeeCaseService(
         }
       }
       throw new Error("Clearance submission attempts exhausted");
+    },
+
+    async submitResolution(identity, rawIssueId, input) {
+      const principal = parsePrincipal(identity);
+      const issueId = caseIdSchema.parse(rawIssueId);
+      return database.transaction(async (transaction) => {
+        const employee = await loadProfile(transaction, principal, true);
+        const result = await submitSequentialResolution(transaction, employee.id, principal.userId, issueId, input, options.sequentialConfig);
+        const [view] = await caseViews(transaction, [result.request]);
+        if (!view) throw configurationError();
+        return { resolutionId: result.resolutionId, decision: result.decision, case: view };
+      });
     },
 
     async listCases(identity, filter = {}) {

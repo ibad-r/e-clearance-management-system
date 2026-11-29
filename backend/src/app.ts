@@ -9,11 +9,10 @@ import { requireRole } from "./middleware/requireRole";
 import { authRouter } from "./modules/auth/auth.routes";
 import { createEmployeeCaseService } from "./modules/employee/employee.service";
 import { createEmployeeRouter } from "./modules/employee/employee.routes";
+import { loadSequentialConfig } from "./modules/employee/employee.sequential-config";
 import { createStudentRouter } from "./modules/student/student.routes";
 import { createStudentService } from "./modules/student/student.service";
 
-import { createHrService } from "./modules/hr/hr.service";
-import { createHrRouter } from "./modules/hr/hr.routes";
 
 import { loadClearanceOptions } from "./modules/verification/clearance.config";
 
@@ -34,7 +33,11 @@ app.get("/health", (_req, res) => {
 
 app.use("/api/v1/auth", authRouter);
 
-const employeeService = createEmployeeCaseService(db, clearanceOptions.employee);
+const sequentialConfig = loadSequentialConfig();
+const employeeService = createEmployeeCaseService(db, {
+  ...clearanceOptions.employee,
+  ...(sequentialConfig ? { sequentialConfig } : {}),
+});
 
 app.use(
   "/api/v1/employee",
@@ -58,12 +61,7 @@ app.use(
     ? { userId: req.auth.userId, role: req.auth.role } : undefined),
 );
 
-app.use(
-  "/api/v1/hr",
-  requireAuth,
-  requireRole("HR_OFFICER"),
-  createHrRouter(createHrService(db, clearanceOptions.hr)),
-);
+
 
 app.use((_req, res) => {
   res.status(404).json({
