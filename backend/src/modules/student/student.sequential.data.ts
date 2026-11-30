@@ -1,0 +1,56 @@
+import { StudentApiError } from "./student.errors";
+import type { DepartmentCode } from "./student.types";
+import type { SequentialInput } from "./student.sequential";
+
+export interface MockStudentData {
+  library: { pendingReturn: boolean; unpaidFineAmount: number } | null;
+  feeDues: { outstandingAmount: number } | null;
+  studentService: { openHold: boolean } | null;
+  laboratory: { required: boolean; pendingItemReturn: boolean } | null;
+  coordination: { requiredDocumentMissing: boolean } | null;
+}
+
+// undefined = no dataset found for this SAP ID
+export type MockDataProvider = (sapId: string) => MockStudentData | undefined;
+
+function unavailable(): StudentApiError {
+  return new StudentApiError(503, "STUDENT_DATA_UNAVAILABLE", "Clearance data is not ready. Please try again later");
+}
+
+export function buildSequentialInputs(data: MockStudentData | undefined): SequentialInput[] {
+  if (!data || !data.library || !data.feeDues || !data.studentService || !data.laboratory || !data.coordination) {
+    throw unavailable();
+  }
+  const lab = data.laboratory;
+  return [
+    { departmentCode: "LIBRARY", required: true,
+      outcome: data.library.pendingReturn || data.library.unpaidFineAmount > 0 ? "FAIL" : "PASS" },
+    { departmentCode: "FEE_DUES", required: true,
+      outcome: data.feeDues.outstandingAmount > 0 ? "FAIL" : "PASS" },
+    { departmentCode: "STUDENT_SERVICE", required: true,
+      outcome: data.studentService.openHold ? "FAIL" : "PASS" },
+    { departmentCode: "LABORATORY", required: lab.required,
+      outcome: lab.pendingItemReturn ? "FAIL" : "PASS" },
+    { departmentCode: "COORDINATION_OFFICE", required: true,
+      outcome: data.coordination.requiredDocumentMissing ? "FAIL" : "PASS" },
+  ];
+}
+
+// Student-safe text. Wording is a placeholder until Ibad confirms it.
+export function studentSafeReason(code: DepartmentCode, data: MockStudentData): string | null {
+  switch (code) {
+    case "LIBRARY":
+      if (data.library?.pendingReturn) return "A library item is pending return.";
+      if ((data.library?.unpaidFineAmount ?? 0) > 0) return `A library fine of Rs. ${data.library!.unpaidFineAmount.toLocaleString("en-US")} is unpaid.`;
+      return null;
+    case "FEE_DUES":
+      return (data.feeDues?.outstandingAmount ?? 0) > 0
+        ? `Rs. ${data.feeDues!.outstandingAmount.toLocaleString("en-US")} pending.` : null;
+    case "STUDENT_SERVICE":
+      return data.studentService?.openHold ? "An open hold exists with Student Service." : null;
+    case "LABORATORY":
+      return data.laboratory?.required && data.laboratory.pendingItemReturn ? "A laboratory item is pending return." : null;
+    case "COORDINATION_OFFICE":
+      return data.coordination?.requiredDocumentMissing ? "A required document has not been submitted." : null;
+  }
+}
