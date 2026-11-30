@@ -1,6 +1,8 @@
 import { StudentApiError } from "./student.errors";
 import type { DepartmentCode } from "./student.types";
 
+export const SEQUENTIAL_WORKFLOW = "SEQUENTIAL_MOCK_V1";
+
 export const SEQUENTIAL_ORDER: readonly DepartmentCode[] = [
   "LIBRARY", "FEE_DUES", "STUDENT_SERVICE", "LABORATORY", "COORDINATION_OFFICE",
 ];

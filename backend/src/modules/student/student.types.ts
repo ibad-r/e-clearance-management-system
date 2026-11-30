@@ -17,7 +17,7 @@ export interface StudentDepartment {
   departmentCode: DepartmentCode;
   displayName: string;
   applicability: Applicability;
-  status: typeof studentDepartmentStatusEnum.enumValues[number];
+  status: typeof studentDepartmentStatusEnum.enumValues[number] | "WAITING";
   remarks: string | null;
   // Internal projection source: never include this property in the HTTP DTO.
   studentVisibleRemarks?: string | null;
@@ -53,4 +53,5 @@ export interface StudentService {
   createRequest(identity: StudentIdentity, input: StudentSubmission): Promise<StudentRequest>;
   listRequests(identity: StudentIdentity): Promise<StudentRequestSummary[]>;
   getRequest(identity: StudentIdentity, requestId: string): Promise<StudentRequest>;
+  recheckRequest(identity: StudentIdentity, requestId: string): Promise<StudentRequest>;
 }

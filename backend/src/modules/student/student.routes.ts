@@ -52,6 +52,12 @@ export function createStudentRouter(service: StudentService, getVerifiedIdentity
     const id = studentRequestIdSchema.parse(req.params.requestId);
     res.json({ data: requestView(await service.getRequest(identity, id)) });
   });
+  router.post("/requests/:requestId/recheck", async (req, res) => {
+    const identity = identityFor(req);
+    studentEmptyQuerySchema.parse(req.query);
+    const id = studentRequestIdSchema.parse(req.params.requestId);
+    res.json({ data: requestView(await service.recheckRequest(identity, id)) });
+  });
   router.use(studentErrorHandler);
   return router;
 }
