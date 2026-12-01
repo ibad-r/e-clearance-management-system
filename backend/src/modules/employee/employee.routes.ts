@@ -4,7 +4,7 @@ import { ZodError } from "zod";
 import { parsePrincipal } from "./employee.auth";
 import type { VerifiedIdentityResolver } from "./employee.auth";
 import { EmployeeApiError } from "./employee.errors";
-import { caseIdSchema, createCaseSchema, listCasesQuerySchema } from "./employee.schemas";
+import { caseIdSchema, createCaseSchema, listCasesQuerySchema, resolutionSubmissionSchema } from "./employee.schemas";
 import type { EmployeeCase, EmployeeCaseService, EmployeeProfile } from "./employee.types";
 
 function profileResponse(profile: EmployeeProfile): EmployeeProfile {
@@ -35,6 +35,11 @@ export function caseResponse(item: EmployeeCase): EmployeeCase {
     reasonForLeaving: item.reasonForLeaving,
     lastWorkingDate: item.lastWorkingDate,
     employeeRemarks: item.employeeRemarks,
+    ...(item.workflow === "EMPLOYEE_SEQUENTIAL_V1" ? {
+      workflow: item.workflow,
+      currentDepartmentId: item.currentDepartmentId ?? null,
+      certificateEligible: item.certificateEligible === true && item.status === "COMPLETED",
+    } : {}),
     questionnaireVersion: item.questionnaireVersion,
     questionnaireAnswers: item.questionnaireAnswers === null
       ? null
@@ -82,7 +87,9 @@ export function caseResponse(item: EmployeeCase): EmployeeCase {
       openedAt: issue.openedAt,
       resolvedAt: issue.resolvedAt,
     })),
-    certificateId: item.certificateId,
+    certificateId: item.status === "COMPLETED"
+      && (item.workflow !== "EMPLOYEE_SEQUENTIAL_V1" || item.certificateEligible === true)
+      ? item.certificateId : null,
     progress: {
       totalStages: item.progress.totalStages,
       clearedStages: item.progress.clearedStages,
@@ -149,6 +156,14 @@ export function createEmployeeRouter(
     const caseId = caseIdSchema.parse(req.params.caseId);
     const item = await service.getCase(identity, caseId);
     res.json({ data: caseResponse(item) });
+  });
+
+  router.post("/issues/:issueId/resolutions", async (req, res) => {
+    const identity = identityFor(req, res);
+    const issueId = caseIdSchema.parse(req.params.issueId);
+    const input = resolutionSubmissionSchema.parse(req.body);
+    const result = await service.submitResolution(identity, issueId, input);
+    res.status(201).json({ data: { resolutionId: result.resolutionId, decision: result.decision, case: caseResponse(result.case) } });
   });
 
   router.use(employeeErrorHandler);

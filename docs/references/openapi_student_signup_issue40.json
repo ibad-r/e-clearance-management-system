@@ -1,0 +1,539 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "E-Clearance Student signup - Issue 40 review draft",
+    "version": "0.1.0",
+    "description": "Standalone handoff for the proposed signup routes. Existing canonical API remains unchanged until integration. All examples are fictional. Runtime activation and real SMTP verification remain pending."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:4000/api/v1"
+    }
+  ],
+  "paths": {
+    "/auth/student/signup/start": {
+      "post": {
+        "operationId": "studentSignupStart",
+        "tags": [
+          "Student signup"
+        ],
+        "summary": "Request a Student signup verification code",
+        "description": "Fixture-tested contract; runtime returns 503 until approved persistent adapters and mail configuration are wired. No bearer token required.",
+        "security": [],
+        "x-implementation-status": "pending-persistence-integration",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email",
+                    "maxLength": 254,
+                    "description": "Trim and lowercase before validating the exact domain students.riphah.edu.pk. Uppercase and surrounding whitespace are accepted by the server normalization step. Lookalike domains are rejected."
+                  }
+                },
+                "required": [
+                  "email"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "email": "000123@students.riphah.edu.pk"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Generic response, including unknown, ineligible, unready, registered or throttled addresses. Does not guarantee mail delivery.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store for responses from the signup router"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "message": "If the address is eligible for signup, a verification code will be sent."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request data",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store for responses from the signup router"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Invalid request data"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Student signup is temporarily unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store for responses from the signup router"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "error": {
+                    "code": "SIGNUP_UNAVAILABLE",
+                    "message": "Student signup is temporarily unavailable"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/student/signup/verify": {
+      "post": {
+        "operationId": "studentSignupVerify",
+        "tags": [
+          "Student signup"
+        ],
+        "summary": "Verify the Student email OTP",
+        "description": "Fixture-tested contract; runtime returns 503 until approved persistent adapters and mail configuration are wired. No bearer token required.",
+        "security": [],
+        "x-implementation-status": "pending-persistence-integration",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email",
+                    "maxLength": 254,
+                    "description": "Trim and lowercase before validating the exact domain students.riphah.edu.pk. Uppercase and surrounding whitespace are accepted by the server normalization step. Lookalike domains are rejected."
+                  },
+                  "otp": {
+                    "type": "string",
+                    "pattern": "^[0-9]{6}$",
+                    "description": "Six-digit server-generated code; preserve leading zeroes."
+                  }
+                },
+                "required": [
+                  "email",
+                  "otp"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "email": "000123@students.riphah.edu.pk",
+                "otp": "001234"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Returns a one-time proof, valid for 600 seconds under current defaults.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store for responses from the signup router"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "signupProof": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$",
+                      "description": "Short-lived single-use proof; treat as a secret."
+                    },
+                    "expiresIn": {
+                      "type": "integer",
+                      "example": 600
+                    }
+                  },
+                  "required": [
+                    "signupProof",
+                    "expiresIn"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "signupProof": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "expiresIn": 600
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input or rejected credential.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store for responses from the signup router"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "INVALID_SIGNUP_CODE"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "error": {
+                    "code": "INVALID_SIGNUP_CODE",
+                    "message": "Invalid or expired verification code"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Student signup is temporarily unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store for responses from the signup router"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "error": {
+                    "code": "SIGNUP_UNAVAILABLE",
+                    "message": "Student signup is temporarily unavailable"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/student/signup/complete": {
+      "post": {
+        "operationId": "studentSignupComplete",
+        "tags": [
+          "Student signup"
+        ],
+        "summary": "Create the Student account and consume the signup proof",
+        "description": "Fixture-tested contract; runtime returns 503 until approved persistent adapters and mail configuration are wired. No bearer token required.",
+        "security": [],
+        "x-implementation-status": "pending-persistence-integration",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "signupProof": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$",
+                    "description": "Short-lived single-use proof; treat as a secret."
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 12,
+                    "maxLength": 128,
+                    "format": "password",
+                    "writeOnly": true
+                  },
+                  "confirmPassword": {
+                    "type": "string",
+                    "minLength": 12,
+                    "maxLength": 128,
+                    "format": "password",
+                    "writeOnly": true,
+                    "description": "Must exactly match password."
+                  }
+                },
+                "required": [
+                  "signupProof",
+                  "password",
+                  "confirmPassword"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "signupProof": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "password": "Fictional-password-123!",
+                "confirmPassword": "Fictional-password-123!"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Account and Student profile created atomically; no JWT is issued by signup.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store for responses from the signup router"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "message": "Student signup completed. Sign in with your account."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input or rejected credential.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store for responses from the signup router"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "INVALID_SIGNUP_PROOF"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "error": {
+                    "code": "INVALID_SIGNUP_PROOF",
+                    "message": "Invalid or expired signup proof"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Student signup is temporarily unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store for responses from the signup router"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "error": {
+                    "code": "SIGNUP_UNAVAILABLE",
+                    "message": "Student signup is temporarily unavailable"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

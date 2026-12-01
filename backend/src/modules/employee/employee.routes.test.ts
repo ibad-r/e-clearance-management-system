@@ -16,18 +16,7 @@ const employeeId = randomUUID();
 const caseId = randomUUID();
 const stageId = randomUUID();
 const timestamp = "2026-10-30T09:00:00.000Z";
-import {
-  questionnaireAnswersSchema,
-  questionnaireKeys,
-} from "./employee.questionnaire";
-
-const questionnaireAnswers = questionnaireAnswersSchema.parse(
-  Object.fromEntries(
-    questionnaireKeys.map((key) => [key, "NOT_SURE"]),
-  ),
-);
-
-const submission = { questionnaireAnswers, lastWorkingDate: "2026-11-01", reasonForLeaving: "Fictional test reason" };
+const submission = { lastWorkingDate: "2026-11-01", reasonForLeaving: "Fictional test reason" };
 
 const profile: EmployeeProfile = {
   id: employeeId,
@@ -97,6 +86,7 @@ function mockService() {
     createCase: vi.fn<EmployeeCaseService["createCase"]>().mockResolvedValue(employeeCase),
     listCases: vi.fn<EmployeeCaseService["listCases"]>().mockResolvedValue([employeeCase]),
     getCase: vi.fn<EmployeeCaseService["getCase"]>().mockResolvedValue(employeeCase),
+    submitResolution: vi.fn<EmployeeCaseService["submitResolution"]>(),
   } satisfies EmployeeCaseService;
 }
 
@@ -348,5 +338,34 @@ describe("prepared employee routes with test-only verified principals", () => {
 
     expect(response.status).toBe(401);
     expect(response.body.error).toBeDefined();
+  });
+});
+
+describe("Issue 37 sequential response and evidence routes", () => {
+  it("does not expose a premature certificate ID", async () => {
+    const { app, service } = testApp(() => identity);
+    service.getCase.mockResolvedValue({ ...employeeCase, workflow: "EMPLOYEE_SEQUENTIAL_V1",
+      status: "ACTION_REQUIRED", certificateEligible: false, certificateId: randomUUID(), currentDepartmentId: stageId });
+    const response = await request(app).get(`${prefix}/cases/${caseId}`);
+    expect(response.status).toBe(200);
+    expect(response.body.data).toMatchObject({ certificateEligible: false, certificateId: null, currentDepartmentId: stageId });
+  });
+  it("passes validated evidence and trusted identity to the service", async () => {
+    const { app, service } = testApp(() => identity);
+    const issueId = randomUUID();
+    const input = { submissionId: randomUUID(), explanation: "Fictional evidence", evidenceReference: "demo-proof-01" };
+    service.submitResolution.mockResolvedValue({ resolutionId: input.submissionId, decision: "REJECTED", case: employeeCase });
+    const response = await request(app).post(`${prefix}/issues/${issueId}/resolutions`).send(input);
+    expect(response.status).toBe(201);
+    expect(service.submitResolution).toHaveBeenCalledExactlyOnceWith(identity, issueId, input);
+    expect(response.body.data.decision).toBe("REJECTED");
+  });
+  it("rejects a forged acceptance before invoking the evidence service", async () => {
+    const { app, service } = testApp(() => identity);
+    const response = await request(app).post(`${prefix}/issues/${randomUUID()}/resolutions`).send({
+      submissionId: randomUUID(), explanation: "Fictional evidence", evidenceReference: "demo-proof-01", accepted: true,
+    });
+    expect(response.status).toBe(422);
+    expect(service.submitResolution).not.toHaveBeenCalled();
   });
 });

@@ -5,7 +5,7 @@ import type {
   issueStatusEnum,
   userRoleEnum,
 } from "../../db/schema";
-import type { EmployeeCaseSubmission } from "./employee.schemas";
+import type { EmployeeCaseSubmission, ResolutionSubmission } from "./employee.schemas";
 
 // This is an integration interface, not authentication or a client input DTO.
 export interface VerifiedEmployeeIdentity {
@@ -34,7 +34,7 @@ export interface EmployeeStage {
   departmentName: string;
   stepOrder: number;
   isRequired: boolean;
-  status: (typeof clearanceStageStatusEnum.enumValues)[number];
+  status: (typeof clearanceStageStatusEnum.enumValues)[number] | "ACTION_REQUIRED" | "NOT_APPLICABLE";
   outstandingNote: string | null;
   startedAt: string | null;
   lastCheckedAt: string | null;
@@ -65,6 +65,10 @@ import type {
 } from "./employee.questionnaire";
 
 export interface EmployeeCase {
+  // Present for new sequential cases; absent for historical workflow responses.
+  workflow?: "EMPLOYEE_SEQUENTIAL_V1";
+  currentDepartmentId?: string | null;
+  certificateEligible?: boolean;
   questionnaireVersion: string | null;
   questionnaireAnswers: QuestionnaireAnswers | null;
   departmentRecommendation: DepartmentRecommendation | null;
@@ -96,7 +100,14 @@ export interface EmployeeCase {
   };
 }
 
+export interface EmployeeResolutionResult {
+  resolutionId: string;
+  decision: "ACCEPTED" | "REJECTED";
+  case: EmployeeCase;
+}
+
 export interface EmployeeCaseService {
+  submitResolution(identity: VerifiedEmployeeIdentity, issueId: string, input: ResolutionSubmission): Promise<EmployeeResolutionResult>;
   getProfile(identity: VerifiedEmployeeIdentity): Promise<EmployeeProfile>;
   createCase(identity: VerifiedEmployeeIdentity, input: EmployeeCaseSubmission): Promise<EmployeeCase>;
   listCases(identity: VerifiedEmployeeIdentity, filter?: { status?: RequestStatus }): Promise<EmployeeCase[]>;

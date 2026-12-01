@@ -3,35 +3,44 @@ import { resolve } from "node:path";
 import SwaggerParser from "@apidevtools/swagger-parser";
 import { parse } from "yaml";
 import { describe, expect, it } from "vitest";
-import { questionnaireKeys } from "../employee/employee.questionnaire";
 import { clearanceRequestStatusEnum } from "../../db/schema";
+import { createCaseSchema, resolutionSubmissionSchema } from "../employee/employee.schemas";
 
 const path = resolve(__dirname, "../../../../docs/references/openapi_employee_v1.yaml");
 const contract = parse(readFileSync(path, "utf8"));
+const retired = ["GET /hr/cases", "GET /hr/cases/{caseId}", "POST /hr/cases/{caseId}/confirm-departments"];
 describe("Canonical OpenAPI delivered clearance contract", () => {
   it("validates as OpenAPI with all local references resolved", async () => {
     await expect(SwaggerParser.validate(path, { resolve: { external: false } })).resolves.toHaveProperty("openapi", "3.0.3");
   });
-  it("marks exactly the fifteen mounted Auth, Student, Employee and HR operations implemented", () => {
+  it("marks exactly thirteen mounted Auth, Student and Employee operations implemented", () => {
     const live = Object.entries(contract.paths).flatMap(([route, item]) => Object.entries(item as Record<string, { [key: string]: unknown }>).filter(([, operation]) => operation["x-implementation-status"] === "implemented").map(([method]) => method.toUpperCase() + " " + route));
-    expect(live).toHaveLength(15);
-    const extended = ["POST /student/requests", "GET /student/dashboard", "GET /student/requests/{requestId}", "POST /student/requests/{requestId}/recheck", "POST /employee/cases", "GET /employee/cases", "GET /employee/cases/{caseId}"];
-    const hr = ["GET /hr/cases", "GET /hr/cases/{caseId}", "POST /hr/cases/{caseId}/confirm-departments"];
-    for (const operation of [...extended, ...hr]) expect(live).toContain(operation);
-    for (const operation of hr) {
+    expect(live.sort()).toEqual([
+      "POST /auth/login", "GET /auth/me",
+      "GET /student/profile", "GET /student/dashboard", "POST /student/requests", "GET /student/requests",
+      "GET /student/requests/{requestId}", "POST /student/requests/{requestId}/recheck",
+      "GET /employee/profile", "POST /employee/cases", "GET /employee/cases", "GET /employee/cases/{caseId}",
+      "POST /employee/issues/{issueId}/resolutions",
+    ].sort());
+    for (const operation of retired) {
       const [method, route] = operation.split(" ");
-      expect(contract.paths[route!][method!.toLowerCase()]["x-required-roles"]).toEqual(["HR_OFFICER"]);
+      expect(contract.paths[route!][method!.toLowerCase()]).toMatchObject({ deprecated: true, "x-production-mounted": false, "x-implementation-status": "retired" });
     }
     for (const [route, item] of Object.entries(contract.paths)) if (route.startsWith("/student/")) expect(item).not.toHaveProperty("patch");
   });
-  it("matches the runtime questionnaire and status enums and immutable nullable fields", () => {
-    expect(contract.components.schemas.QuestionnaireAnswers.required.sort()).toEqual([...questionnaireKeys].sort());
-    expect(contract.components.schemas.EmployeeRequestStatus.enum).toEqual(clearanceRequestStatusEnum.enumValues);
+  it("matches the runtime form and evidence payload and preserves historical states", () => {
+    const schemas = contract.components.schemas;
+    expect(Object.keys(schemas.CreateEmployeeCaseRequest.properties).sort()).toEqual(Object.keys(createCaseSchema.shape).sort());
+    expect(schemas.CreateEmployeeCaseRequest.required.sort()).toEqual(["lastWorkingDate", "reasonForLeaving"].sort());
+    expect(schemas.EmployeeRequestStatus.enum).toEqual(clearanceRequestStatusEnum.enumValues);
+    expect(Object.keys(schemas.ResolutionRequest.properties).sort()).toEqual(Object.keys(resolutionSubmissionSchema.shape).sort());
+    expect(schemas.ResolutionResult.properties.decision.enum).toEqual(["ACCEPTED", "REJECTED"]);
+    expect(schemas.Stage.properties.status.enum).toEqual(expect.arrayContaining(["ACTION_REQUIRED", "NOT_APPLICABLE", "CLEARED", "LOCKED", "CHECKING"]));
     for (const name of ["questionnaireVersion", "questionnaireAnswers", "departmentRecommendation", "hrSelection", "confirmedDepartmentIds"]) {
-      expect(contract.components.schemas.CaseDetail.required).toContain(name);
+      expect(schemas.CaseDetail.properties[name].deprecated).toBe(true);
     }
-    expect(contract.components.schemas.CaseDetail.properties.hrSelection.properties).not.toHaveProperty("hrVerifiedById");
-    expect(contract.components.schemas.HrEmployeeCase.properties.hrSelection.properties).toHaveProperty("hrVerifiedById");
-    expect(contract.components.schemas.ConfirmDepartmentsRequest.properties.departmentIds).toMatchObject({ minItems: 1, maxItems: 14, uniqueItems: true });
+    expect(schemas.CaseDetail.properties.hrSelection.properties).not.toHaveProperty("hrVerifiedById");
+    expect(schemas.CaseDetail.properties.workflow.enum).toEqual(["EMPLOYEE_SEQUENTIAL_V1"]);
+    expect(schemas.CaseDetail.properties.certificateEligible.type).toBe("boolean");
   });
 });

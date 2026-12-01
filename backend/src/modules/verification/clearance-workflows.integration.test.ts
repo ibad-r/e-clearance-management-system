@@ -6,12 +6,12 @@ import type { Express } from "express";
 import argon2 from "argon2";
 import request from "supertest";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
-import { and, eq, inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as s from "../../db/schema";
 import { connectTestDatabase, type TestDatabaseConnection } from "../../db/test-database";
-import { questionnaireKeys } from "../employee/employee.questionnaire";
-import { retryEmployeeVerification } from "../employee/employee.verification";
+
+
 
 describe("Configured mounted HTTP workflows with real shared authentication", { concurrent: false }, () => {
   const password = randomBytes(24).toString("base64url");
@@ -24,9 +24,8 @@ describe("Configured mounted HTTP workflows with real shared authentication", { 
   const employeeIds = Array.from({ length: 4 }, () => randomUUID());
   const sapIds = ["FICTIONAL-" + randomUUID(), "FICTIONAL-" + randomUUID()];
   const studentInput = { registrationNumber: "FICTIONAL-001", fatherName: "Fictional Parent", program: "Fictional Program", semester: "8", reason: "degree completed" };
-  const employeeInput = { lastWorkingDate: "2026-12-31", reasonForLeaving: "Fictional resignation",
-    questionnaireAnswers: Object.fromEntries(questionnaireKeys.map((key) => [key, "NOT_SURE"])) };
-  const original = { database: process.env.DATABASE_URL, config: process.env.CLEARANCE_CONFIG_PATH, secret: process.env.JWT_SECRET };
+  const employeeInput = { lastWorkingDate: "2026-12-31", reasonForLeaving: "Fictional resignation" };
+  const original = { database: process.env.DATABASE_URL, config: process.env.CLEARANCE_CONFIG_PATH, secret: process.env.JWT_SECRET, sequential: process.env.EMPLOYEE_SEQUENTIAL_CONFIG_PATH };
   let directory: string;
   let connection: TestDatabaseConnection;
   let database: NodePgDatabase<typeof s>;
@@ -66,9 +65,18 @@ describe("Configured mounted HTTP workflows with real shared authentication", { 
       studentFixtures: profileIds.flatMap((profileId, index) => s.studentDepartmentCodeEnum.enumValues.filter((code) => code !== "LABORATORY").map((departmentCode) => ({ profileId, departmentCode,
         evidence: { rule: { metricKey: "fictional_ready", operator: "EQ", expectedValue: true }, metrics: { fictional_ready: index === 0 || departmentCode !== "FEE_DUES" },
           ruleVersion: "fictional-http-rule-v1", datasetVersion: "fictional-http-data-v1", datasetUpdatedAt: "2026-11-25T00:00:00Z" } }))),
-      recommendationPolicies: [{ categoryId, ruleVersion: "fictional-http-recommendations-v1", rules: questionnaireKeys.flatMap((answerKey) => ["YES", "NO", "NOT_SURE"].map((answer) => ({ answerKey, answer,
-        departments: answerKey === "hdsDepartment" && answer === "NOT_SURE" ? [{ departmentId: departmentIds[0], reason: "Fictional explicitly configured suggestion." }] : [] }))) }],
     }));
+    const sequentialPath = join(directory, "fictional-sequential.json");
+    await writeFile(sequentialPath, JSON.stringify({
+      catalogVersion: "fictional-http-catalog-v1", datasetVersion: "fictional-http-data-v1",
+      catalogByCategory: { [categoryId]: departmentIds }, completeDemoEmployeeIds: employeeIds,
+      visibleReasons: { [ruleIds[1]!]: { failed: "Fictional Employee obligation." } },
+      resolutionEvidence: employeeIds.flatMap(employeeId => [true, false].map(ready => ({
+        employeeId, departmentId: departmentIds[1]!, reference: ready ? "fictional_accept" : "fictional_reject",
+        datasetVersion: "fictional-http-evidence-v1", rule: { metricKey: "ready", operator: "EQ", expectedValue: true }, metrics: { ready },
+      }))),
+    }));
+    process.env.EMPLOYEE_SEQUENTIAL_CONFIG_PATH = sequentialPath;
     process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
     process.env.CLEARANCE_CONFIG_PATH = configPath;
     process.env.JWT_SECRET = randomBytes(32).toString("base64url");
@@ -99,6 +107,16 @@ describe("Configured mounted HTTP workflows with real shared authentication", { 
           const caseIds = cases.map((item) => item.id);
           if (caseIds.length) {
             await tx.delete(s.auditLogs).where(inArray(s.auditLogs.requestId, caseIds));
+            const stages = await tx.select({ id: s.requestStages.id }).from(s.requestStages).where(inArray(s.requestStages.requestId, caseIds));
+            const stageIds = stages.map(item => item.id);
+            if (stageIds.length) {
+              const issues = await tx.select({ id: s.clearanceIssues.id }).from(s.clearanceIssues).where(inArray(s.clearanceIssues.requestStageId, stageIds));
+              const issueIds = issues.map(item => item.id);
+              if (issueIds.length) {
+                await tx.delete(s.issueResolutions).where(inArray(s.issueResolutions.issueId, issueIds));
+                await tx.delete(s.clearanceIssues).where(inArray(s.clearanceIssues.id, issueIds));
+              }
+            }
             await tx.delete(s.requestStages).where(inArray(s.requestStages.requestId, caseIds));
             await tx.delete(s.clearanceRequests).where(inArray(s.clearanceRequests.id, caseIds));
           }
@@ -115,7 +133,7 @@ describe("Configured mounted HTTP workflows with real shared authentication", { 
       }
     } finally {
       await appPool?.end(); await connection?.close();
-      for (const [name, value] of Object.entries({ DATABASE_URL: original.database, CLEARANCE_CONFIG_PATH: original.config, JWT_SECRET: original.secret })) {
+      for (const [name, value] of Object.entries({ DATABASE_URL: original.database, CLEARANCE_CONFIG_PATH: original.config, JWT_SECRET: original.secret, EMPLOYEE_SEQUENTIAL_CONFIG_PATH: original.sequential })) {
         if (value === undefined) delete process.env[name]; else process.env[name] = value;
       }
       if (directory) {
@@ -128,9 +146,6 @@ describe("Configured mounted HTTP workflows with real shared authentication", { 
     const response = await request(app).post("/api/v1/employee/cases").set("Authorization", auth(index)).send(employeeInput);
     expect(response.status).toBe(201); return response.body.data;
   };
-  const confirm = (id: string, ids: string[], revision = 0) => request(app).post(`/api/v1/hr/cases/${id}/confirm-departments`)
-    .set("Authorization", auth(6)).send({ departmentIds: ids, expectedSelectionRevision: revision });
-
   it("returns saved Student completion, history and identical safe hold reasons through extended HTTP reads", async () => {
     const complete = await request(app).post("/api/v1/student/requests").set("Authorization", auth(0)).send(studentInput);
     expect(complete.status).toBe(201); expect(complete.body.data.status).toBe("COMPLETED");
@@ -151,84 +166,65 @@ describe("Configured mounted HTTP workflows with real shared authentication", { 
     expect(JSON.stringify(detail.body)).not.toMatch(/PRIVATE|verificationSnapshot|studentVisibleRemarks/);
     expect((await request(app).patch(`/api/v1/student/requests/${hold.body.data.id}/departments/LIBRARY`).set("Authorization", auth(1)).send({ status: "CLEARED" })).status).toBe(404);
   });
-  it("persists pending answers and advice, then verifies only HR-selected departments and safely replays", async () => {
-    const pending = await submit(2);
-    expect(pending.status).toBe("PENDING_HR_VERIFICATION"); expect(pending.stages).toEqual([]); expect(pending.approvals).toEqual([]);
-    expect(pending.questionnaireAnswers).toEqual(employeeInput.questionnaireAnswers);
-    expect(pending.departmentRecommendation.status).toBe("AVAILABLE");
-    expect(pending.departmentRecommendation.departments.map((item: { departmentId: string }) => item.departmentId)).toEqual([departmentIds[0]]);
-    const queue = await request(app).get("/api/v1/hr/cases?status=PENDING_HR_VERIFICATION").set("Authorization", auth(6));
-    expect(queue.status).toBe(200); expect(queue.body.data.some((item: { case: { id: string } }) => item.case.id === pending.id)).toBe(true);
-    const review = await request(app).get(`/api/v1/hr/cases/${pending.id}`).set("Authorization", auth(6));
-    expect(review.body.data.selectionRevision).toBe(0); expect(review.body.data.case.questionnaireAnswers).toEqual(employeeInput.questionnaireAnswers);
-    const selected = [departmentIds[1]!, departmentIds[2]!];
-    const response = await confirm(pending.id, selected);
-    expect(response.status).toBe(200); expect(response.body.data.case.status).toBe("ACTION_REQUIRED");
-    expect(response.body.data.case.stages.map((item: { status: string }) => item.status)).toEqual(["OUTSTANDING", "CHECKING"]);
-    expect(response.body.data.case.stages.map((item: { outstandingNote: string }) => item.outstandingNote)).toEqual(["Fictional approved Employee obligation.", "Fictional Employee evidence is incomplete."]);
-    expect(response.body.data.case.confirmedDepartmentIds).toEqual(selected);
-    expect(response.body.data.case.departmentRecommendation).toEqual(pending.departmentRecommendation);
-    expect(response.body.data.case.hrSelection.hrVerifiedById).toBe(accounts[6]!.id);
-    const publicDetail = await request(app).get(`/api/v1/employee/cases/${pending.id}`).set("Authorization", auth(2));
-    expect(publicDetail.status).toBe(200); expect(publicDetail.body.data.hrSelection).toEqual({ verifiedAt: response.body.data.case.hrSelection.verifiedAt, selectionRevision: 1 });
-    expect(JSON.stringify(publicDetail.body)).not.toMatch(/PRIVATE|hrVerifiedById|verificationSnapshot|ruleSnapshot|checkedValue/);
-    const list = await request(app).get("/api/v1/employee/cases?status=ACTION_REQUIRED").set("Authorization", auth(2));
-    expect(list.body.data).toEqual([publicDetail.body.data]);
-    const before = await database.select().from(s.auditLogs).where(eq(s.auditLogs.requestId, pending.id));
-    expect((await confirm(pending.id, [...selected].reverse())).body).toEqual(response.body);
-    expect(await database.select().from(s.auditLogs).where(eq(s.auditLogs.requestId, pending.id))).toEqual(before);
-    expect((await confirm(pending.id, [departmentIds[0]!])).status).toBe(409);
-    const stages = await database.select().from(s.requestStages).where(eq(s.requestStages.requestId, pending.id));
-    expect(stages).toHaveLength(2); expect(stages.every((stage) => Array.isArray(stage.verificationSnapshot?.attempts))).toBe(true);
-    expect(await database.select().from(s.requestStages).where(and(eq(s.requestStages.requestId, pending.id), eq(s.requestStages.departmentId, departmentIds[0]!)))).toEqual([]);
+  const evidence = (reference: string, submissionId = randomUUID()) => ({ submissionId, evidenceReference: reference, explanation: "Fictional resolution explanation" });
+  const resolveIssue = (issueId: string, index: number, body: ReturnType<typeof evidence>) => request(app)
+    .post(`/api/v1/employee/issues/${issueId}/resolutions`).set("Authorization", auth(index)).send(body);
+
+  it("persists ordered stages, rejects evidence, then resumes and enables certificate eligibility", async () => {
+    const item = await submit(2);
+    expect(item).toMatchObject({ status: "ACTION_REQUIRED", workflow: "EMPLOYEE_SEQUENTIAL_V1", certificateEligible: false, questionnaireAnswers: null, hrSelection: null });
+    expect(item.stages.map((stage: { status: string }) => stage.status)).toEqual(["CLEARED", "ACTION_REQUIRED", ...Array(12).fill("LOCKED")]);
+    expect(item.issues).toHaveLength(1);
+    const issueId = item.issues[0].id;
+    const saved = await database.select().from(s.requestStages).where(eq(s.requestStages.requestId, item.id));
+    expect(saved.filter(stage => stage.stepOrder > 2).every(stage => stage.verificationSnapshot === null && stage.lastCheckedAt === null)).toBe(true);
+    const rejectedBody = evidence("fictional_reject");
+    const rejected = await resolveIssue(issueId, 2, rejectedBody);
+    expect(rejected.status).toBe(201);
+    expect(rejected.body.data).toMatchObject({ decision: "REJECTED", case: { status: "ACTION_REQUIRED", certificateEligible: false } });
+    expect((await resolveIssue(issueId, 2, rejectedBody)).status).toBe(409);
+    expect((await resolveIssue(issueId, 3, evidence("fictional_accept"))).status).toBe(404);
+    const accepted = await resolveIssue(issueId, 2, evidence("fictional_accept"));
+    expect(accepted.status).toBe(201);
+    expect(accepted.body.data).toMatchObject({ decision: "ACCEPTED", case: { status: "COMPLETED", certificateEligible: true } });
+    expect(accepted.body.data.case.stages.map((stage: { status: string }) => stage.status)).toEqual(["CLEARED", "CLEARED", ...Array(12).fill("NOT_APPLICABLE")]);
+    const detail = await request(app).get(`/api/v1/employee/cases/${item.id}`).set("Authorization", auth(2));
+    expect(detail.body.data).toEqual(accepted.body.data.case);
+    expect(JSON.stringify(detail.body)).not.toMatch(/PRIVATE|hrVerifiedById|verificationSnapshot|ruleSnapshot|checkedValue/);
+    const list = await request(app).get("/api/v1/employee/cases?status=COMPLETED").set("Authorization", auth(2));
+    expect(list.body.data).toEqual([detail.body.data]);
+    const before = await database.select().from(s.auditLogs).where(eq(s.auditLogs.requestId, item.id));
+    expect(before.filter(audit => audit.action === "EMPLOYEE_SEQUENTIAL_DEPARTMENT_EVALUATED")).toHaveLength(14);
+    await request(app).get(`/api/v1/employee/cases/${item.id}`).set("Authorization", auth(2));
+    expect(await database.select().from(s.auditLogs).where(eq(s.auditLogs.requestId, item.id))).toEqual(before);
   });
-  it("completes only a nonempty cleared selection under explicit final policy", async () => {
-    const pending = await submit(3);
-    const result = await confirm(pending.id, [departmentIds[0]!]);
-    expect(result.status).toBe(200); expect(result.body.data.case.status).toBe("COMPLETED");
-    expect(result.body.data.case.completedAt).not.toBeNull(); expect(result.body.data.case.approvals).toEqual([]);
-    expect((await request(app).get(`/api/v1/employee/cases/${pending.id}`).set("Authorization", auth(3))).body.data.status).toBe("COMPLETED");
-    expect((await submit(3)).status).toBe("PENDING_HR_VERIFICATION");
+
+  it("serializes concurrent evidence acceptance without duplicate effects", async () => {
+    const item = await submit(3);
+    const issueId = item.issues[0].id;
+    const body = evidence("fictional_accept");
+    const results = await Promise.all([resolveIssue(issueId, 3, body), resolveIssue(issueId, 3, body)]);
+    expect(results.map(result => result.status).sort()).toEqual([201, 409]);
+    expect(await database.select().from(s.issueResolutions).where(eq(s.issueResolutions.issueId, issueId))).toHaveLength(1);
+    const detail = await request(app).get(`/api/v1/employee/cases/${item.id}`).set("Authorization", auth(3));
+    expect(detail.body.data).toMatchObject({ status: "COMPLETED", certificateEligible: true });
   });
-  it("serializes different concurrent confirmations and deduplicates same-set confirmation", async () => {
-    const pending = await submit(4);
-    const results = await Promise.all([confirm(pending.id, [departmentIds[0]!]), confirm(pending.id, [departmentIds[1]!])]);
-    expect(results.map((result) => result.status).sort()).toEqual([200, 409]);
-    const audits = await database.select().from(s.auditLogs).where(eq(s.auditLogs.requestId, pending.id));
-    expect(audits.filter((audit) => audit.action === "EMPLOYEE_DEPARTMENTS_CONFIRMED")).toHaveLength(1);
-    expect(audits.filter((audit) => audit.action === "EMPLOYEE_DEPARTMENT_VERIFIED")).toHaveLength(1);
-    const samePending = await submit(5);
-    const same = await Promise.all([confirm(samePending.id, [departmentIds[2]!]), confirm(samePending.id, [departmentIds[2]!])]);
-    expect(same.map((result) => result.status)).toEqual([200, 200]); expect(same[0]!.body).toEqual(same[1]!.body);
-    expect(same[0]!.body.data.case.status).toBe("IN_PROGRESS");
-    const saved = await database.select().from(s.auditLogs).where(eq(s.auditLogs.requestId, samePending.id));
-    expect(saved.filter((audit) => audit.action === "EMPLOYEE_DEPARTMENTS_CONFIRMED")).toHaveLength(1);
-    expect(saved.filter((audit) => audit.action === "EMPLOYEE_DEPARTMENT_VERIFIED")).toHaveLength(1);
-    await database.insert(s.departmentDemoRecords).values({ employeeId: employeeIds[3]!, departmentId: departmentIds[2]!, values: { fictional_ready: false } });
-    const firstConnection = await connectTestDatabase(), secondConnection = await connectTestDatabase();
-    try {
-      const first = drizzle({ client: firstConnection.client, schema: s });
-      const second = drizzle({ client: secondConnection.client, schema: s });
-      const retries = await Promise.all([retryEmployeeVerification(first, samePending.id), retryEmployeeVerification(second, samePending.id)]);
-      expect(retries.map((result) => result.status)).toEqual(["ACTION_REQUIRED", "ACTION_REQUIRED"]);
-      const retryAudits = await database.select().from(s.auditLogs).where(and(eq(s.auditLogs.requestId, samePending.id), eq(s.auditLogs.action, "EMPLOYEE_DEPARTMENT_VERIFIED")));
-      expect(retryAudits).toHaveLength(2);
-    } finally { await firstConnection.close(); await secondConnection.close(); }
-  });
-  it("enforces roles, scope, ownership and strict HR inputs through the configured app", async () => {
-    for (const index of [0, 2, 8, 9]) expect((await request(app).get("/api/v1/hr/cases").set("Authorization", auth(index))).status).toBe(403);
-    expect((await request(app).get("/api/v1/hr/cases").set("Authorization", auth(7))).status).toBe(403);
-    expect((await request(app).get("/api/v1/hr/cases?employeeId=" + employeeIds[0]).set("Authorization", auth(6))).status).toBe(422);
-    expect((await request(app).get("/api/v1/hr/cases/" + randomUUID()).set("Authorization", auth(6))).status).toBe(404);
-    expect((await request(app).get("/api/v1/hr/cases/not-a-uuid").set("Authorization", auth(6))).status).toBe(422);
-    const owned = await request(app).get("/api/v1/employee/cases").set("Authorization", auth(2));
-    const id = owned.body.data[0].id;
-    expect((await request(app).get(`/api/v1/employee/cases/${id}`).set("Authorization", auth(3))).status).toBe(404);
-    for (const body of [{ departmentIds: [], expectedSelectionRevision: 0 }, { departmentIds: [departmentIds[0], departmentIds[0]], expectedSelectionRevision: 0 },
-      { departmentIds: [departmentIds[0]], expectedSelectionRevision: 0, status: "CLEARED" }]) {
-      expect((await request(app).post(`/api/v1/hr/cases/${id}/confirm-departments`).set("Authorization", auth(6)).send(body)).status).toBe(422);
+
+  it("enforces role, ownership, strict evidence input and retirement of HR routes", async () => {
+    const item = await submit(4);
+    const issueId = item.issues[0].id;
+    expect((await request(app).get(`/api/v1/employee/cases/${item.id}`).set("Authorization", auth(5))).status).toBe(404);
+    expect((await resolveIssue(issueId, 5, evidence("fictional_accept"))).status).toBe(404);
+    for (const index of [0, 6, 8, 9]) expect((await resolveIssue(issueId, index, evidence("fictional_accept"))).status).toBe(403);
+    expect((await request(app).post(`/api/v1/employee/issues/${issueId}/resolutions`).send(evidence("fictional_accept"))).status).toBe(401);
+    expect((await resolveIssue(issueId, 4, { ...evidence("fictional_accept"), accepted: true } as ReturnType<typeof evidence>)).status).toBe(422);
+    expect((await request(app).post("/api/v1/employee/cases").set("Authorization", auth(4)).send(employeeInput)).status).toBe(409);
+    for (const index of [0, 2, 6, 7, 8, 9]) {
+      expect((await request(app).get("/api/v1/hr/cases").set("Authorization", auth(index))).status).toBe(404);
+      expect((await request(app).get(`/api/v1/hr/cases/${item.id}`).set("Authorization", auth(index))).status).toBe(404);
+      expect((await request(app).post(`/api/v1/hr/cases/${item.id}/confirm-departments`).set("Authorization", auth(index)).send({ departmentIds: [departmentIds[0]], expectedSelectionRevision: 0 })).status).toBe(404);
     }
-    await database.update(s.users).set({ isActive: false }).where(eq(s.users.id, accounts[6]!.id));
-    expect((await request(app).get("/api/v1/hr/cases").set("Authorization", auth(6))).status).toBe(401);
+    const detail = await request(app).get(`/api/v1/employee/cases/${item.id}`).set("Authorization", auth(4));
+    expect(detail.body.data).toMatchObject({ status: "ACTION_REQUIRED", certificateEligible: false });
   });
 });

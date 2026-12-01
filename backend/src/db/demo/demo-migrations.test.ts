@@ -10,7 +10,7 @@ vi.mock("drizzle-orm/node-postgres/migrator", () => ({ migrate: mocks.migrate })
 import { assertDemoMigrations, demoMigrationsFolder, inspectDemoMigrations, migrateDemoDatabase, reviewedDemoMigrations } from "./demo-migrations";
 
 type ObjectRow = { kind: string; name: string };
-const snapshot = JSON.parse(readFileSync(resolve(demoMigrationsFolder, "meta/0006_snapshot.json"), "utf8")) as {
+const snapshot = JSON.parse(readFileSync(resolve(demoMigrationsFolder, "meta/0007_snapshot.json"), "utf8")) as {
   tables: Record<string, unknown>; enums: Record<string, unknown>;
 };
 const migratedObjects: ObjectRow[] = [
@@ -18,6 +18,7 @@ const migratedObjects: ObjectRow[] = [
   ...Object.keys(snapshot.enums).map((name) => ({ kind: "enum", name })),
   { kind: "relation", name: "drizzle.__drizzle_migrations" },
   { kind: "relation", name: "drizzle.__drizzle_migrations_id_seq" },
+  { kind: "schema", name: "uni_mock" },
 ];
 const migrations = reviewedDemoMigrations();
 const ledger = migrations.map((entry) => ({ hash: entry.hash, created_at: String(entry.folderMillis) }));
@@ -41,7 +42,7 @@ beforeEach(() => {
 
 describe("reviewed demo migration procedure without database access", () => {
   it("reads the exact reviewed Employee, shared-role and Student migration chain", () => {
-    expect(migrations).toHaveLength(7);
+    expect(migrations).toHaveLength(8);
     expect(migrations[0]?.folderMillis).toBe(1793031755049);
     expect(migrations[0]?.sql.join("\n")).toContain('CREATE TABLE "employees"');
   });
@@ -65,6 +66,8 @@ describe("reviewed demo migration procedure without database access", () => {
   it.each([
     { objects: [{ kind: "relation", name: "public.existing_table" }] },
     { objects: [{ kind: "relation", name: "drizzle.__drizzle_migrations" }] },
+    { objects: [{ kind: "schema", name: "uni_mock" }] },
+    { objects: migratedObjects.filter((object) => object.name !== "uni_mock.fee_challans") },
     { objects: [...migratedObjects, { kind: "routine", name: "public.unexpected_function" }] },
     { objects: [...migratedObjects, { kind: "trigger", name: "public.unexpected_trigger" }] },
   ])("refuses existing, partial or unexpected objects without resets (%#)", async ({ objects }) => {
@@ -91,7 +94,7 @@ describe("reviewed demo migration procedure without database access", () => {
     expect(query.mock.calls.at(-1)?.[0]).toContain("pg_advisory_unlock");
   });
 
-  it.each([1, 2, 3, 4, 5, 6])("upgrades an exact reviewed prefix of %s migrations only with explicit confirmation", async (count) => {
+  it.each([1, 2, 3, 4, 5, 6, 7])("upgrades an exact reviewed prefix of %s migrations only with explicit confirmation", async (count) => {
     const previous = JSON.parse(readFileSync(resolve(demoMigrationsFolder, "meta/" + String(count - 1).padStart(4, "0") + "_snapshot.json"), "utf8"));
     const prefixObjects = [
       ...Object.keys(previous.tables).map((name) => ({ kind: "relation", name })),
@@ -105,7 +108,7 @@ describe("reviewed demo migration procedure without database access", () => {
     await expect(migrateDemoDatabase(client, false)).rejects.toThrow("--confirm-reviewed");
     expect(mocks.migrate).not.toHaveBeenCalled();
     mocks.migrate.mockImplementation(async () => migrateCatalog());
-    expect((await migrateDemoDatabase(client, true)).migrationCount).toBe(7);
+    expect((await migrateDemoDatabase(client, true)).migrationCount).toBe(8);
   });
 
   it("leaves an already migrated target unchanged on rerun", async () => {
