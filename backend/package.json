@@ -13,6 +13,7 @@
     "demo:inspect": "tsx src/db/demo/run-demo.ts inspect",
     "demo:migrate": "tsx src/db/demo/run-demo.ts migrate",
     "demo:seed": "tsx src/db/demo/run-demo.ts seed",
+    "demo:student": "tsx src/db/demo/run-demo-students.ts",
     "demo:verify": "tsx src/db/demo/run-demo.ts verify",
     "demo:start": "tsx src/db/demo/start-demo.ts",
     "test:demo": "vitest run src/db/demo src/utils/safe-error.test.ts",

@@ -19,6 +19,7 @@ const reviewed = [
   { tag: "0004_student_verification_provenance", when: 1795613066133, hash: "35992727676fda4adb04ea250c3c623f0e4d6df1f569a9fc14c13e1749f334a7" },
   { tag: "0005_verification_attempts_and_safe_reasons", when: 1795614200357, hash: "917bb201b1bacd179f5f7713acb24035039dca60036448365e2103951b11366b" },
   { tag: "0006_questionnaire_shape_and_legacy_cancellation", when: 1795614325469, hash: "b2b7ef20d28d315bfa5099737e187b4538ec17bc7ce4543ecfe7b79b6f464edd" },
+  { tag: "0007_student_mock_and_signup", when: 1796119937845, hash: "47ef7ed0252323eeeea06bea8e38a40feca9e354dd9e4be957e6388a3ee006ca" },
 ] as const;
 
 export function reviewedDemoMigrations() {
@@ -54,6 +55,11 @@ const employeeTables = [
   "request_stages", "clearance_issues", "issue_resolutions", "certificates", "audit_logs", "notifications",
 ].map((name) => "public." + name);
 const studentTables = ["student_profiles", "student_requests", "student_request_departments"].map((name) => "public." + name);
+const studentMockTables = [
+  "public.student_signup_challenges", "public.student_signup_rate_limits", "uni_mock.programs",
+  "uni_mock.students", "uni_mock.department_records", "uni_mock.library_loans", "uni_mock.fee_challans",
+  "uni_mock.service_holds", "uni_mock.lab_issues", "uni_mock.coordination_docs",
+];
 const employeeEnums = ["approval_status", "clearance_request_status", "clearance_stage_status", "issue_status", "rule_operator", "user_role"].map((name) => "public." + name);
 const studentEnums = ["student_applicability", "student_department_code", "student_department_status", "student_request_reason", "student_request_status"].map((name) => "public." + name);
 
@@ -77,8 +83,11 @@ export async function inspectDemoMigrations(client: PoolClient): Promise<DemoMig
     SELECT 'trigger', n.nspname || '.' || t.tgname
     FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE NOT t.tgisinternal AND n.nspname NOT LIKE 'pg_%' AND n.nspname <> 'information_schema'
+    UNION ALL
+    SELECT 'schema', nspname FROM pg_namespace WHERE nspname = 'uni_mock'
   `);
-  const tableCount = objects.rows.filter((row) => row.kind === "relation" && [...employeeTables, ...studentTables].includes(row.name)).length;
+  const tableCount = objects.rows.filter((row) => row.kind === "relation"
+    && [...employeeTables, ...studentTables, ...studentMockTables].includes(row.name)).length;
   const enumCount = objects.rows.filter((row) => row.kind === "enum").length;
   if (objects.rows.length === 0) return { state: "empty", migrationCount: 0, tableCount: 0, enumCount: 0 };
   const blocked = (migrationCount: number): DemoMigrationInspection => ({
@@ -92,11 +101,16 @@ export async function inspectDemoMigrations(client: PoolClient): Promise<DemoMig
   const count = ledger.rows.length;
   if (count < 1 || count > expected.length || ledger.rows.some((row, index) =>
     row.hash !== expected[index]?.hash || row.created_at !== String(expected[index]?.folderMillis))) return blocked(count);
-  const tables = count >= 3 ? [...employeeTables, ...studentTables] : employeeTables;
+  const tables = [...employeeTables, ...(count >= 3 ? studentTables : []), ...(count >= 8 ? studentMockTables : [])];
   const enums = count >= 3 ? [...employeeEnums, ...studentEnums] : employeeEnums;
   const allowedRelations = [...tables, "drizzle.__drizzle_migrations", "drizzle.__drizzle_migrations_id_seq"];
-  if (tableCount !== tables.length || enumCount !== enums.length || objects.rows.some((row) =>
-    row.kind === "relation" ? !allowedRelations.includes(row.name) : row.kind === "enum" ? !enums.includes(row.name) : true)) return blocked(count);
+  const hasMockSchema = objects.rows.some((row) => row.kind === "schema" && row.name === "uni_mock");
+  if (tableCount !== tables.length || enumCount !== enums.length || hasMockSchema !== (count >= 8)
+    || objects.rows.some((row) => {
+      if (row.kind === "relation") return !allowedRelations.includes(row.name);
+      if (row.kind === "enum") return !enums.includes(row.name);
+      return row.kind !== "schema" || row.name !== "uni_mock";
+    })) return blocked(count);
   return { state: "ready", migrationCount: count, tableCount, enumCount,
     ...(count < expected.length ? { reason: "Reviewed upgrade available; run demo:migrate with --confirm-reviewed before seeding" } : {}) };
 }

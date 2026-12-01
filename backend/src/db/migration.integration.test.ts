@@ -156,7 +156,7 @@ describe("Employee clearance initial migration", { concurrent: false }, () => {
     await connection?.close();
   });
 
-  it("contains all 22 application tables with UUID primary keys and database defaults", async () => {
+  it("preserves all 22 original application tables with UUID primary keys and database defaults", async () => {
     const result = await client().query<{ name: string; type: string; default: string | null }>(`
       SELECT t.relname AS name, format_type(a.atttypid, a.atttypmod) AS type,
              pg_get_expr(d.adbin, d.adrelid) AS default
@@ -165,9 +165,9 @@ describe("Employee clearance initial migration", { concurrent: false }, () => {
       JOIN pg_constraint p ON p.conrelid = t.oid AND p.contype = 'p'
       JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(p.conkey)
       LEFT JOIN pg_attrdef d ON d.adrelid = t.oid AND d.adnum = a.attnum
-      WHERE n.nspname = 'public' AND t.relkind = 'r'
+      WHERE n.nspname = 'public' AND t.relkind = 'r' AND t.relname = ANY($1::text[])
       ORDER BY t.relname
-    `);
+    `, [tableNames]);
     expect(result.rows.map((row) => row.name)).toEqual(tableNames);
     for (const row of result.rows) {
       expect(row.type).toBe("uuid");
@@ -321,8 +321,8 @@ describe("Employee clearance initial migration", { concurrent: false }, () => {
         AND local_column.attnum = keys.local_number
       JOIN pg_attribute referenced_column ON referenced_column.attrelid = target.oid
         AND referenced_column.attnum = keys.referenced_number
-      WHERE c.contype = 'f' AND n.nspname = 'public'
-    `);
+      WHERE c.contype = 'f' AND n.nspname = 'public' AND source.relname = ANY($1::text[])
+    `, [tableNames]);
     expect(result.rows.map((row) => `${row.source}.${row.column}->${row.target}.${row.referenced}`).sort())
       .toEqual(expected);
     for (const row of result.rows) {
@@ -378,7 +378,7 @@ describe("Employee clearance initial migration", { concurrent: false }, () => {
       const objects = await client().query<{ kind: string; name: string; oid: string }>(`
         SELECT c.relkind::text AS kind, n.nspname || '.' || c.relname AS name, c.oid::text AS oid
         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname IN ('public', 'drizzle')
+        WHERE n.nspname IN ('public', 'drizzle', 'uni_mock')
         UNION ALL
         SELECT 'enum', n.nspname || '.' || t.typname, t.oid::text
         FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
@@ -392,7 +392,9 @@ describe("Employee clearance initial migration", { concurrent: false }, () => {
       // The migrator skips recorded timestamps without validating their SQL hash.
       expect(history.rows).toEqual(expectedHistory);
       expect(objects.rows.filter((row) => row.kind === "r" && row.name.startsWith("public.")))
-        .toHaveLength(tableNames.length);
+        .toHaveLength(tableNames.length + 2);
+      expect(objects.rows.filter((row) => row.kind === "r" && row.name.startsWith("uni_mock.")))
+        .toHaveLength(8);
       return { objects: objects.rows, history: history.rows };
     }
 
