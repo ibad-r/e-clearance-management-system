@@ -8,7 +8,13 @@ import { loginSchema, type LoginInput } from "./auth.schemas";
 import { authenticateUser } from "./auth.service";
 import { signAccessToken } from "./auth.tokens";
 
+import { createStudentSignupRouter } from "./student-signup.routes";
+
 export const authRouter = Router();
+
+// Issue #40: enable real signup only after approved Issue #39 adapters are wired.
+// Never attach the fictional in-memory test fixture to the running application.
+authRouter.use("/student/signup", createStudentSignupRouter());
 
 function sendUnauthorized(
   res: Response,
