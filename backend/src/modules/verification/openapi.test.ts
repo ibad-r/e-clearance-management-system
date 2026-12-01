@@ -12,10 +12,10 @@ describe("Canonical OpenAPI delivered clearance contract", () => {
   it("validates as OpenAPI with all local references resolved", async () => {
     await expect(SwaggerParser.validate(path, { resolve: { external: false } })).resolves.toHaveProperty("openapi", "3.0.3");
   });
-  it("marks exactly the fourteen mounted Auth, Student, Employee and HR operations implemented", () => {
+  it("marks exactly the fifteen mounted Auth, Student, Employee and HR operations implemented", () => {
     const live = Object.entries(contract.paths).flatMap(([route, item]) => Object.entries(item as Record<string, { [key: string]: unknown }>).filter(([, operation]) => operation["x-implementation-status"] === "implemented").map(([method]) => method.toUpperCase() + " " + route));
-    expect(live).toHaveLength(14);
-    const extended = ["POST /student/requests", "GET /student/dashboard", "GET /student/requests/{requestId}", "POST /employee/cases", "GET /employee/cases", "GET /employee/cases/{caseId}"];
+    expect(live).toHaveLength(15);
+    const extended = ["POST /student/requests", "GET /student/dashboard", "GET /student/requests/{requestId}", "POST /student/requests/{requestId}/recheck", "POST /employee/cases", "GET /employee/cases", "GET /employee/cases/{caseId}"];
     const hr = ["GET /hr/cases", "GET /hr/cases/{caseId}", "POST /hr/cases/{caseId}/confirm-departments"];
     for (const operation of [...extended, ...hr]) expect(live).toContain(operation);
     for (const operation of hr) {
