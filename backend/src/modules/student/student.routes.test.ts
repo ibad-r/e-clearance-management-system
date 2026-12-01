@@ -17,6 +17,7 @@ function setup(principal: unknown = identity) {
     getDashboard: vi.fn().mockResolvedValue({ profile, activeRequest: null, departments: [], progress: null, history: { closedRequestCount: 0, latestClosedRequest: null } }),
     createRequest: vi.fn().mockResolvedValue({ ...item, passwordHash: "private", studentProfileId: randomUUID() }),
     listRequests: vi.fn().mockResolvedValue([item]), getRequest: vi.fn().mockResolvedValue(item),
+    recheckRequest: vi.fn().mockResolvedValue(item),
   };
   const app = express();
   app.use(express.json());
@@ -103,5 +104,68 @@ describe("Student HTTP contract", () => {
   it("provides no Student status or approval write endpoint", async () => {
     const { app } = setup();
     expect((await request(app).patch("/student/requests/" + item.id).send({ status: "COMPLETED" })).status).toBe(404);
+  });
+});
+
+describe("Student recheck HTTP contract", () => {
+  it("rechecks the owner's request using the verified identity and returns 200", async () => {
+    const { app, service } = setup();
+    const response = await request(app).post("/student/requests/" + item.id + "/recheck").set("x-user-id", randomUUID());
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ data: item });
+    expect(service.recheckRequest).toHaveBeenCalledWith(identity, item.id);
+  });
+  it("shows WAITING departments and only the safe reason", async () => {
+    const { app, service } = setup();
+    service.recheckRequest.mockResolvedValue({ ...item, departments: [
+      { departmentCode: "FEE_DUES", displayName: "Fee & Dues Department", applicability: "REQUIRED", status: "ACTION_REQUIRED",
+        remarks: "private staff remark", studentVisibleRemarks: "Rs. 2,500 pending.", updatedAt: null, applicabilitySource: "private source" },
+      { departmentCode: "STUDENT_SERVICE", displayName: "Student Service Department", applicability: "REQUIRED", status: "WAITING",
+        remarks: null, updatedAt: null },
+    ] });
+    const response = await request(app).post("/student/requests/" + item.id + "/recheck");
+    expect(response.status).toBe(200);
+    expect(response.body.data.departments[0]).toEqual({ departmentCode: "FEE_DUES", displayName: "Fee & Dues Department",
+      applicability: "REQUIRED", status: "ACTION_REQUIRED", remarks: "Rs. 2,500 pending.", updatedAt: null });
+    expect(response.body.data.departments[1].status).toBe("WAITING");
+    expect(JSON.stringify(response.body)).not.toContain("private");
+  });
+  it.each([undefined, { ...identity, role: "EMPLOYEE" }])("requires a verified Student principal for recheck", async (principal) => {
+    const { app, service } = setup(principal ?? null);
+    const response = await request(app).post("/student/requests/" + item.id + "/recheck");
+    expect(response.status).toBe(principal ? 403 : 401);
+    expect(service.recheckRequest).not.toHaveBeenCalled();
+  });
+  it("rejects a bad request id and query selectors without calling the service", async () => {
+    const { app, service } = setup();
+    expect((await request(app).post("/student/requests/not-a-uuid/recheck")).status).toBe(422);
+    expect((await request(app).post("/student/requests/" + item.id + "/recheck").query({ userId: randomUUID() })).status).toBe(422);
+    expect(service.recheckRequest).not.toHaveBeenCalled();
+  });
+  it("returns the same 404 for a foreign or unknown request", async () => {
+    const { app, service } = setup();
+    service.recheckRequest.mockRejectedValue(new StudentApiError(404, "NOT_FOUND", "Student request not found"));
+    const response = await request(app).post("/student/requests/" + randomUUID() + "/recheck");
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ error: { code: "NOT_FOUND", message: "Student request not found" } });
+  });
+  it("returns controlled retryable and data-unavailable errors", async () => {
+    const { app, service } = setup();
+    service.recheckRequest.mockRejectedValueOnce(new StudentApiError(503, "RECHECK_UNAVAILABLE", "Could not recheck the request; retry later"));
+    expect((await request(app).post("/student/requests/" + item.id + "/recheck")).body.error.code).toBe("RECHECK_UNAVAILABLE");
+    service.recheckRequest.mockRejectedValueOnce(new StudentApiError(503, "STUDENT_DATA_UNAVAILABLE", "Clearance data is not ready. Please try again later"));
+    const response = await request(app).post("/student/requests/" + item.id + "/recheck");
+    expect(response.status).toBe(503);
+    expect(response.body.error.code).toBe("STUDENT_DATA_UNAVAILABLE");
+  });
+  it("sanitizes unexpected recheck errors", async () => {
+    const { app, service } = setup();
+    service.recheckRequest.mockRejectedValue(new Error("postgres://private:secret"));
+    const logging = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const response = await request(app).post("/student/requests/" + item.id + "/recheck");
+      expect(response.status).toBe(500);
+      expect(response.body).toEqual({ error: { code: "INTERNAL_SERVER_ERROR", message: "Internal server error" } });
+    } finally { logging.mockRestore(); }
   });
 });

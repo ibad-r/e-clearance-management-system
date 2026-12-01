@@ -358,6 +358,73 @@ paths:
           schema:
             type: string
             format: uuid
+  /student/requests/{requestId}/recheck:
+    post:
+      tags:
+        - Student
+      operationId: post_student_requests__requestId__recheck
+      summary: Recheck own sequential request after department data changed
+      security:
+        - bearerAuth: []
+      x-required-roles:
+        - STUDENT
+      x-implementation-status: implemented
+      x-production-mounted: true
+      description: >-
+        Owner-only, no request body. Applies to requests created by the SEQUENTIAL_MOCK_V1 workflow, which checks
+        Library, Fee Dues, Student Service, Laboratory and Coordination Office in that order and stops at the first
+        ACTION_REQUIRED department. Later required departments are WAITING (not checked yet because an earlier
+        department is blocking). A recheck reads fresh department data and re-evaluates every department in order,
+        so a newly appearing issue in an earlier department pauses the request there. The request becomes
+        COMPLETED only when all required departments pass in the same recheck. Repeated or concurrent calls do not
+        duplicate progress; a request that is already closed is returned unchanged with 200. Recheck only reads
+        department data; payments and returns are changed elsewhere. Remarks are Student-safe text only, for
+        example a pending fee amount. A request that was not created by the sequential workflow returns 409
+        RECHECK_NOT_SUPPORTED. The sequential workflow is active only where a sequential data provider is configured.
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Persisted Student data after the recheck
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: '#/components/schemas/StudentRequest'
+        '401':
+          $ref: '#/components/responses/StudentUnauthorized'
+        '403':
+          $ref: '#/components/responses/StudentForbidden'
+        '404':
+          $ref: '#/components/responses/StudentNotFound'
+        '409':
+          description: 'RECHECK_NOT_SUPPORTED: the request was not created by the sequential workflow.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/StudentValidationError'
+        '500':
+          $ref: '#/components/responses/StudentInternalError'
+        '503':
+          description: >-
+            STUDENT_DATA_UNAVAILABLE (department data missing or unreadable), RECHECK_UNAVAILABLE (retry later) or
+            STUDENT_CONFIGURATION_INVALID. The previously saved state is unchanged.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /employee/profile:
     get:
       tags:
@@ -2634,6 +2701,7 @@ components:
         - CLEARED
         - ACTION_REQUIRED
         - NOT_REQUIRED
+        - WAITING
     StudentDepartmentApplicability:
       type: string
       enum:
@@ -2673,8 +2741,10 @@ components:
           readOnly: true
           nullable: true
           description: Null until an actual department update is recorded.
-      description: All five persisted departments are returned independently. No
-        Student status writes or sequential unlocking.
+      description: >-
+        The response includes all five persisted department results. For sequential
+        requests, WAITING marks a required department whose check is queued behind
+        an earlier hold. The server computes and saves results from department evidence.
       oneOf:
         - properties:
             applicability:
@@ -2686,6 +2756,7 @@ components:
                 - IN_REVIEW
                 - CLEARED
                 - ACTION_REQUIRED
+                - WAITING
         - properties:
             applicability:
               enum:
