@@ -1,9 +1,9 @@
 {
   "openapi": "3.0.3",
   "info": {
-    "title": "E-Clearance Student signup - Issue 40 review draft",
-    "version": "0.1.0",
-    "description": "Standalone handoff for the proposed signup routes. Existing canonical API remains unchanged until integration. All examples are fictional. Runtime activation and real SMTP verification remain pending."
+    "title": "Student signup - Issue 45 (canonical contract mirror)",
+    "version": "1.6.0",
+    "description": "Supersedes the Issue 40 draft. Canonical contract: openapi_employee_v1.yaml. Actual deployment and approved inbox verification remain pending."
   },
   "servers": [
     {
@@ -18,9 +18,9 @@
           "Student signup"
         ],
         "summary": "Request a Student signup verification code",
-        "description": "Fixture-tested contract; runtime returns 503 until approved persistent adapters and mail configuration are wired. No bearer token required.",
+        "description": "Normalize the exact university address and request an OTP only for an eligible, ready, unregistered roster row. The three user-entered profile fields may be blank in the roster. Generic 202 does not guarantee delivery. Mail is restricted to the configured test recipient. Signup requires explicitly enabled server mail configuration; otherwise valid requests return 503 SIGNUP_UNAVAILABLE.",
         "security": [],
-        "x-implementation-status": "pending-persistence-integration",
+        "x-implementation-status": "implemented",
         "requestBody": {
           "required": true,
           "content": {
@@ -169,7 +169,11 @@
               }
             }
           }
-        }
+        },
+        "x-production-mounted": true,
+        "x-required-roles": [
+          "PUBLIC"
+        ]
       }
     },
     "/auth/student/signup/verify": {
@@ -179,9 +183,9 @@
           "Student signup"
         ],
         "summary": "Verify the Student email OTP",
-        "description": "Fixture-tested contract; runtime returns 503 until approved persistent adapters and mail configuration are wired. No bearer token required.",
+        "description": "Verify the six-digit string for the original email and roster identity. A successful verification issues a 10-minute single-use signup proof. No bearer token required. Signup requires explicitly enabled server mail configuration; otherwise valid requests return 503 SIGNUP_UNAVAILABLE.",
         "security": [],
-        "x-implementation-status": "pending-persistence-integration",
+        "x-implementation-status": "implemented",
         "requestBody": {
           "required": true,
           "content": {
@@ -349,7 +353,11 @@
               }
             }
           }
-        }
+        },
+        "x-production-mounted": true,
+        "x-required-roles": [
+          "PUBLIC"
+        ]
       }
     },
     "/auth/student/signup/complete": {
@@ -359,9 +367,9 @@
           "Student signup"
         ],
         "summary": "Create the Student account and consume the signup proof",
-        "description": "Fixture-tested contract; runtime returns 503 until approved persistent adapters and mail configuration are wired. No bearer token required.",
+        "description": "Use the actual signup proof, matching passwords and the three Student-entered profile fields. The official email, name, SAP ID and program come from the roster. Account creation, profile insertion and proof consumption are atomic. No JWT is issued until shared login. Signup requires explicitly enabled server mail configuration; otherwise valid requests return 503 SIGNUP_UNAVAILABLE.",
         "security": [],
-        "x-implementation-status": "pending-persistence-integration",
+        "x-implementation-status": "implemented",
         "requestBody": {
           "required": true,
           "content": {
@@ -388,19 +396,43 @@
                     "format": "password",
                     "writeOnly": true,
                     "description": "Must exactly match password."
+                  },
+                  "registrationNumber": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Student-entered nonblank text; trim outer whitespace, reject control characters, preserve leading zeros. Do not infer a format."
+                  },
+                  "fatherName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Student-entered nonblank text; trim outer whitespace, reject control characters, preserve leading zeros. Do not infer a format."
+                  },
+                  "semester": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Student-entered nonblank text; trim outer whitespace, reject control characters, preserve leading zeros. Do not infer a format."
                   }
                 },
                 "required": [
                   "signupProof",
                   "password",
-                  "confirmPassword"
+                  "confirmPassword",
+                  "registrationNumber",
+                  "fatherName",
+                  "semester"
                 ],
                 "additionalProperties": false
               },
               "example": {
                 "signupProof": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "password": "Fictional-password-123!",
-                "confirmPassword": "Fictional-password-123!"
+                "confirmPassword": "Fictional-password-123!",
+                "registrationNumber": "000045",
+                "fatherName": "Fictional Parent",
+                "semester": "08"
               }
             }
           }
@@ -532,7 +564,11 @@
               }
             }
           }
-        }
+        },
+        "x-production-mounted": true,
+        "x-required-roles": [
+          "PUBLIC"
+        ]
       }
     }
   }

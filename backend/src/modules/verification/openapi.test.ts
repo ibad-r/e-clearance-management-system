@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import SwaggerParser from "@apidevtools/swagger-parser";
 import { parse } from "yaml";
 import { describe, expect, it } from "vitest";
+import { signupCompleteSchema } from "../auth/student-signup.schemas";
 import { clearanceRequestStatusEnum } from "../../db/schema";
 import { createCaseSchema, resolutionSubmissionSchema } from "../employee/employee.schemas";
 
@@ -13,10 +14,11 @@ describe("Canonical OpenAPI delivered clearance contract", () => {
   it("validates as OpenAPI with all local references resolved", async () => {
     await expect(SwaggerParser.validate(path, { resolve: { external: false } })).resolves.toHaveProperty("openapi", "3.0.3");
   });
-  it("marks exactly thirteen mounted Auth, Student and Employee operations implemented", () => {
+  it("marks exactly sixteen mounted Auth, Student and Employee operations implemented", () => {
     const live = Object.entries(contract.paths).flatMap(([route, item]) => Object.entries(item as Record<string, { [key: string]: unknown }>).filter(([, operation]) => operation["x-implementation-status"] === "implemented").map(([method]) => method.toUpperCase() + " " + route));
     expect(live.sort()).toEqual([
       "POST /auth/login", "GET /auth/me",
+      "POST /auth/student/signup/start", "POST /auth/student/signup/verify", "POST /auth/student/signup/complete",
       "GET /student/profile", "GET /student/dashboard", "POST /student/requests", "GET /student/requests",
       "GET /student/requests/{requestId}", "POST /student/requests/{requestId}/recheck",
       "GET /employee/profile", "POST /employee/cases", "GET /employee/cases", "GET /employee/cases/{caseId}",
@@ -27,6 +29,19 @@ describe("Canonical OpenAPI delivered clearance contract", () => {
       expect(contract.paths[route!][method!.toLowerCase()]).toMatchObject({ deprecated: true, "x-production-mounted": false, "x-implementation-status": "retired" });
     }
     for (const [route, item] of Object.entries(contract.paths)) if (route.startsWith("/student/")) expect(item).not.toHaveProperty("patch");
+  });
+  it("matches the Issue 45 signup payload and public route restrictions", () => {
+    const signup = contract.paths["/auth/student/signup/complete"].post;
+    const body = signup.requestBody.content["application/json"];
+    expect(body.schema.required.sort()).toEqual(["signupProof", "password", "confirmPassword", "registrationNumber", "fatherName", "semester"].sort());
+    expect(Object.keys(body.schema.properties).sort()).toEqual(body.schema.required.sort());
+    expect(signupCompleteSchema.safeParse(body.example).success).toBe(true);
+    expect(signupCompleteSchema.safeParse({ ...body.example, semester: undefined }).success).toBe(false);
+    for (const action of ["start", "verify", "complete"]) {
+      const operation = contract.paths["/auth/student/signup/" + action].post;
+      expect(operation.security).toEqual([]);
+      expect(operation.responses["503"]).toBeDefined();
+    }
   });
   it("matches the runtime form and evidence payload and preserves historical states", () => {
     const schemas = contract.components.schemas;

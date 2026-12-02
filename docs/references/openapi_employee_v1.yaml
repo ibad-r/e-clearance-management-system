@@ -1,13 +1,8 @@
 openapi: 3.0.3
 info:
   title: E-Clearance API - Student automation and Employee sequential clearance
-  version: 1.5.0
-  description: "Shared authentication, five Student operations and five Employee
-    operations including evidence resolution. Issue #37 replaces Employee
-    questionnaire and HR selection with configured sequential demo verification.
-    Student workflow unchanged. Historical designs are marked unimplemented or
-    retired. No Student department PATCH exists. Certificate eligibility is not
-    certificate issuance."
+  version: 1.6.0
+  description: "Shared authentication, roster-based Student OTP signup, six Student clearance operations and Employee sequential clearance. Student mock verification and signup delivery are explicitly configured. Historical designs remain marked unimplemented or retired. No Student department PATCH exists."
   x-student-contract-status: implemented
   x-student-decision-register: ../implementation/student-api-contract.md
   x-student-flutter-handoff: ../implementation/student-flutter-handoff.md
@@ -21,13 +16,14 @@ tags:
   - name: Auth
   - name: Employee
   - name: Student
-    description: Implemented own-profile/request APIs; see the Issue 18
-      implementation handoff.
+    description: Implemented own-profile/request APIs; see the Issue 18 implementation handoff.
   - name: Notifications
   - name: HR
   - name: Approver
   - name: System Admin
   - name: Certificates
+  - name: Student signup
+    description: Roster-based OTP signup; server-controlled test delivery.
 security:
   - bearerAuth: []
 paths:
@@ -35,20 +31,8 @@ paths:
     post:
       tags:
         - Auth
-      summary: Sign in with pre-created account
-      description: Supply password and exactly one of identifier, email or sapId. A
-        single UI field labeled Email or SAP ID sends identifier; existing
-        email/password clients remain supported. Explicit sapId is Student-only.
-        Identifier and sapId input are trimmed at the edges; SAP matching is
-        otherwise exact and case-sensitive, preserving leading zeros. Email
-        lookup retains lowercase normalization; explicit email input is not
-        trimmed. Password is never trimmed. The combined identifier checks both
-        email and linked Student SAP namespaces; different matching accounts are
-        rejected without precedence, even when one is inactive. All Student
-        login forms require an existing linked profile. Active accounts use the
-        same users.password_hash Argon2 verification and shared JWT/public-user
-        response. HR uses this same authentication flow. No signup or
-        provisioning endpoint is added.
+      summary: Sign in with an existing account
+      description: Supply password and exactly one of identifier, email or sapId. A single UI field labeled Email or SAP ID sends identifier; existing email/password clients remain supported. Explicit sapId is Student-only. Identifier and sapId input are trimmed at the edges; SAP matching is otherwise exact and case-sensitive, preserving leading zeros. Email lookup retains lowercase normalization; explicit email input is not trimmed. Password is never trimmed. The combined identifier checks both email and linked Student SAP namespaces; different matching accounts are rejected without precedence, even when one is inactive. All Student login forms require an existing linked profile. Active accounts use the same users.password_hash Argon2 verification and shared JWT/public-user response. HR uses this same authentication flow. Eligible Students may create an account through the separate three-step signup flow.
       operationId: post_auth_login
       x-required-roles:
         - PUBLIC
@@ -74,15 +58,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "401":
-          description: UNAUTHORIZED with generic Invalid credentials for unknown,
-            inactive, ambiguous, unlinked Student or incorrect-password accounts
+          description: UNAUTHORIZED with generic Invalid credentials for unknown, inactive, ambiguous, unlinked Student or incorrect-password accounts
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "500":
-          description: INTERNAL_SERVER_ERROR for unexpected service or token-configuration
-            failure
+          description: INTERNAL_SERVER_ERROR for unexpected service or token-configuration failure
           content:
             application/json:
               schema:
@@ -94,10 +76,7 @@ paths:
       tags:
         - Auth
       summary: Read signed-in user and role
-      description: Verifies the Bearer JWT, reloads the active user and requires
-        signed/database role agreement. Returns shared account id, email,
-        fullName and role; this is not a Student academic profile. Never trust a
-        role supplied by the client.
+      description: Verifies the Bearer JWT, reloads the active user and requires signed/database role agreement. Returns shared account id, email, fullName and role; this is not a Student academic profile. Never trust a role supplied by the client.
       operationId: get_auth_me
       x-required-roles:
         - AUTHENTICATED
@@ -116,8 +95,7 @@ paths:
                   - user
                 additionalProperties: false
         "401":
-          description: UNAUTHORIZED for missing/invalid/expired token, inactive/absent
-            user or role mismatch
+          description: UNAUTHORIZED for missing/invalid/expired token, inactive/absent user or role mismatch
           content:
             application/json:
               schema:
@@ -142,9 +120,7 @@ paths:
         - STUDENT
       x-implementation-status: implemented
       x-production-mounted: true
-      description: Resolve student_profiles.user_id from verified req.auth.userId.
-        Missing links return 404 without fabricated values. Query parameters are
-        not accepted.
+      description: Resolve student_profiles.user_id from verified req.auth.userId. Missing links return 404 without fabricated values. Query parameters are not accepted.
       responses:
         "200":
           description: Persisted Student data
@@ -180,10 +156,7 @@ paths:
         - STUDENT
       x-implementation-status: implemented
       x-production-mounted: true
-      description: Reads saved own results, safe configured remarks and progress;
-        never evaluates or retries. Private historical remarks and evidence
-        remain hidden. Immediate completion removes activeRequest; use the POST
-        UUID or history.latestClosedRequest for detail.
+      description: Reads saved own results, safe configured remarks and progress; never evaluates or retries. Private historical remarks and evidence remain hidden. Immediate completion removes activeRequest; use the POST UUID or history.latestClosedRequest for detail.
       responses:
         "200":
           description: Persisted Student data
@@ -221,14 +194,7 @@ paths:
         - STUDENT
       x-implementation-status: implemented
       x-production-mounted: true
-      description: Preserves strict five-field body, verified ownership, academic
-        snapshots and active/reference safeguards. Creates exactly five rows and
-        synchronously persists independently computed configured results, safe
-        reasons, pinned attempt provenance and audits. Missing rules/evidence
-        stay pending; Laboratory stays undetermined until explicit approved
-        applicability configuration. Completion requires the configured
-        DEPARTMENTS_ONLY policy and five resolved valid rows; closedAt and audit
-        are atomic.
+      description: Submit the strict five-field form using the authenticated Student profile. With STUDENT_MOCK_CLEARANCE_ENABLED=true in development/test, read ready PostgreSQL department coverage in the active transaction, evaluate Library, Fee Dues, Student Service, Laboratory and Coordination Office in order, stop at the first ACTION_REQUIRED and mark later required steps WAITING. A missing dataset returns 503 STUDENT_DATA_UNAVAILABLE without creating a partial request. Known zero activity is valid; program policy determines Lab applicability. All required steps cleared completes the request. With mock mode disabled, retain the existing legacy workflow and saved history.
       responses:
         "201":
           description: Persisted Student data
@@ -265,13 +231,23 @@ paths:
         "500":
           $ref: "#/components/responses/StudentInternalError"
         "503":
-          $ref: "#/components/responses/StudentUnavailable"
+          description: STUDENT_DATA_UNAVAILABLE, STUDENT_CONFIGURATION_INVALID, REQUEST_REFERENCE_UNAVAILABLE or REQUEST_CREATION_UNAVAILABLE. No partial request is committed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: "#/components/schemas/CreateStudentRequest"
+            example:
+              registrationNumber: "000045"
+              fatherName: Fictional Parent
+              program: Fictional Program
+              semester: "08"
+              reason: degree completed
     get:
       tags:
         - Student
@@ -283,9 +259,7 @@ paths:
         - STUDENT
       x-implementation-status: implemented
       x-production-mounted: true
-      description: Unpaginated list, newest submittedAt first with descending UUID as
-        a deterministic tie-breaker. Empty list returns data []. Query
-        parameters are not accepted.
+      description: Unpaginated list, newest submittedAt first with descending UUID as a deterministic tie-breaker. Empty list returns data []. Query parameters are not accepted.
       responses:
         "200":
           description: Persisted Student data
@@ -323,9 +297,7 @@ paths:
         - STUDENT
       x-implementation-status: implemented
       x-production-mounted: true
-      description: Reads the saved owned current or historical snapshot and five
-        independently projected rows. Foreign and missing IDs return identical
-        404. Safe remarks match dashboard; GET never verifies.
+      description: Reads the saved owned current or historical snapshot and five independently projected rows. Foreign and missing IDs return identical 404. Safe remarks match dashboard; GET never verifies.
       responses:
         "200":
           description: Persisted Student data
@@ -371,16 +343,7 @@ paths:
       x-implementation-status: implemented
       x-production-mounted: true
       description: >-
-        Owner-only, no request body. Applies to requests created by the SEQUENTIAL_MOCK_V1 workflow, which checks
-        Library, Fee Dues, Student Service, Laboratory and Coordination Office in that order and stops at the first
-        ACTION_REQUIRED department. Later required departments are WAITING (not checked yet because an earlier
-        department is blocking). A recheck reads fresh department data and re-evaluates every department in order,
-        so a newly appearing issue in an earlier department pauses the request there. The request becomes
-        COMPLETED only when all required departments pass in the same recheck. Repeated or concurrent calls do not
-        duplicate progress; a request that is already closed is returned unchanged with 200. Recheck only reads
-        department data; payments and returns are changed elsewhere. Remarks are Student-safe text only, for
-        example a pending fee amount. A request that was not created by the sequential workflow returns 409
-        RECHECK_NOT_SUPPORTED. The sequential workflow is active only where a sequential data provider is configured.
+        Owner-only, no request body. Applies to requests created by the SEQUENTIAL_MOCK_V1 workflow, which checks Library, Fee Dues, Student Service, Laboratory and Coordination Office in that order and stops at the first ACTION_REQUIRED department. Later required departments are WAITING (not checked yet because an earlier department is blocking). A recheck reads fresh department data and re-evaluates every department in order, so a newly appearing issue in an earlier department pauses the request there. The request becomes COMPLETED only when all required departments pass in the same recheck. Repeated or concurrent calls do not duplicate progress; a request that is already closed is returned unchanged with 200. Recheck only reads department data; payments and returns are changed elsewhere. Remarks are Student-safe text only, for example a pending fee amount. A request that was not created by the sequential workflow returns 409 RECHECK_NOT_SUPPORTED. The sequential workflow is active only where a sequential data provider is configured. PostgreSQL evidence is read in the active transaction when STUDENT_MOCK_CLEARANCE_ENABLED=true; missing coverage returns STUDENT_DATA_UNAVAILABLE without partial writes.
       parameters:
         - name: requestId
           in: path
@@ -419,8 +382,7 @@ paths:
           $ref: '#/components/responses/StudentInternalError'
         '503':
           description: >-
-            STUDENT_DATA_UNAVAILABLE (department data missing or unreadable), RECHECK_UNAVAILABLE (retry later) or
-            STUDENT_CONFIGURATION_INVALID. The previously saved state is unchanged.
+            STUDENT_DATA_UNAVAILABLE (department data missing or unreadable), RECHECK_UNAVAILABLE (retry later) or STUDENT_CONFIGURATION_INVALID. The previously saved state is unchanged.
           content:
             application/json:
               schema:
@@ -430,8 +392,7 @@ paths:
       tags:
         - Employee
       summary: Read the authenticated FC employee profile
-      description: Uses the verified users.id to find the linked employee. Only active
-        employee accounts in FC are eligible.
+      description: Uses the verified users.id to find the linked employee. Only active employee accounts in FC are eligible.
       operationId: get_employee_profile
       x-required-roles:
         - EMPLOYEE
@@ -466,10 +427,7 @@ paths:
       tags:
         - Employee
       summary: Create and submit the authenticated employee's own clearance case
-      description: Authenticated linked FC Employee submits the existing form.
-        Atomically snapshots fourteen configured stages and evaluates in order;
-        pauses on the first issue or incomplete evaluation. No questionnaire or
-        HR gate. Duplicate active cases return 409.
+      description: Authenticated linked FC Employee submits the existing form. Atomically snapshots fourteen configured stages and evaluates in order; pauses on the first issue or incomplete evaluation. No questionnaire or HR gate. Duplicate active cases return 409.
       operationId: post_employee_cases
       x-required-roles:
         - EMPLOYEE
@@ -487,8 +445,7 @@ paths:
               employeeRemarks: null
       responses:
         "201":
-          description: Saved sequential case with fourteen stages; may be IN_PROGRESS,
-            ACTION_REQUIRED or COMPLETED.
+          description: Saved sequential case with fourteen stages; may be IN_PROGRESS, ACTION_REQUIRED or COMPLETED.
           content:
             application/json:
               schema:
@@ -524,8 +481,7 @@ paths:
       tags:
         - Employee
       summary: List own clearance cases
-      description: Own persisted cases newest first. Optional status filter supports
-        historical values. No rule evaluation on GET.
+      description: Own persisted cases newest first. Optional status filter supports historical values. No rule evaluation on GET.
       operationId: get_employee_cases
       x-production-mounted: true
       x-required-roles:
@@ -582,9 +538,7 @@ paths:
       tags:
         - Employee
       summary: Read own case, stages, issues and approvals
-      description: Own persisted case and stages, safe reasons, issues and sequential
-        eligibility. Foreign/missing IDs return 404; no GET-triggered
-        verification.
+      description: Own persisted case and stages, safe reasons, issues and sequential eligibility. Foreign/missing IDs return 404; no GET-triggered verification.
       operationId: get_employee_cases__caseId_
       x-production-mounted: true
       x-required-roles:
@@ -629,9 +583,7 @@ paths:
       tags:
         - Employee
       summary: Submit HR-initiated clearance case
-      description: Unimplemented legacy design. Legacy planned HR-initiation flow
-        outside Issue 11; not implemented by the employee case router. Issue 11
-        self-submits through POST /employee/cases and starts stages LOCKED.
+      description: Unimplemented legacy design. Legacy planned HR-initiation flow outside Issue 11; not implemented by the employee case router. Issue 11 self-submits through POST /employee/cases and starts stages LOCKED.
       deprecated: true
       x-implementation-status: legacy-planned-unimplemented
       operationId: post_employee_cases__caseId__submit
@@ -701,11 +653,7 @@ paths:
       tags:
         - Employee
       summary: Submit evidence for the current paused Employee department
-      description: Employee-owned current open issue only. Server evaluates a
-        configured demo evidence reference; upload or client claim cannot clear
-        a department. Rejection keeps the pause; acceptance clears and resumes.
-        Duplicate submission UUID or stale issue returns 409. Both recorded
-        decisions return 201.
+      description: Employee-owned current open issue only. Server evaluates a configured demo evidence reference; upload or client claim cannot clear a department. Rejection keeps the pause; acceptance clears and resumes. Duplicate submission UUID or stale issue returns 409. Both recorded decisions return 201.
       operationId: post_employee_issues__issueId__resolutions
       x-required-roles:
         - EMPLOYEE
@@ -762,8 +710,7 @@ paths:
       tags:
         - Employee
       summary: Upload supporting file (optional implementation step)
-      description: Unimplemented legacy design. multipart/form-data; private storage
-        and size/MIME validation.
+      description: Unimplemented legacy design. multipart/form-data; private storage and size/MIME validation.
       operationId: post_employee_resolutions__resolutionId__attachments
       x-required-roles:
         - EMPLOYEE
@@ -1023,10 +970,7 @@ paths:
       tags:
         - HR
       summary: Initiate and activate an employee clearance case
-      description: Unimplemented legacy design. Legacy planned HR-initiation flow
-        outside Issue 11; not implemented by the employee case router. Its
-        employeeId body is for authorized HR use only and must not be reused for
-        employee self-submission.
+      description: Unimplemented legacy design. Legacy planned HR-initiation flow outside Issue 11; not implemented by the employee case router. Its employeeId body is for authorized HR use only and must not be reused for employee self-submission.
       deprecated: true
       x-implementation-status: legacy-planned-unimplemented
       operationId: post_hr_cases
@@ -1094,8 +1038,7 @@ paths:
       tags:
         - HR
       summary: Retired Employee HR operation
-      description: "Issue #37 removes this operation from the mounted API. Returns
-        route-not-found (404); do not call."
+      description: "Issue #37 removes this operation from the mounted API. Returns route-not-found (404); do not call."
       x-implementation-status: retired
       x-production-mounted: false
       x-required-roles:
@@ -1119,8 +1062,7 @@ paths:
       tags:
         - HR
       summary: Retired Employee HR operation
-      description: "Issue #37 removes this operation from the mounted API. Returns
-        route-not-found (404); do not call."
+      description: "Issue #37 removes this operation from the mounted API. Returns route-not-found (404); do not call."
       x-implementation-status: retired
       x-production-mounted: false
       x-required-roles:
@@ -1140,8 +1082,7 @@ paths:
       tags:
         - HR
       summary: Correct case metadata
-      description: Unimplemented legacy design. Only before submission or during
-        RETURNED_FOR_CORRECTION, subject to restrictions.
+      description: Unimplemented legacy design. Only before submission or during RETURNED_FOR_CORRECTION, subject to restrictions.
       operationId: patch_hr_cases__caseId_
       x-required-roles:
         - HR_OFFICER
@@ -1211,8 +1152,7 @@ paths:
       tags:
         - HR
       summary: Recheck one outstanding stage after authorized demo-data change
-      description: Unimplemented legacy design. A resolution alone does not guarantee
-        pass; rule engine reads current controlled data.
+      description: Unimplemented legacy design. A resolution alone does not guarantee pass; rule engine reads current controlled data.
       operationId: post_hr_cases__caseId__recheck
       x-required-roles:
         - HR_OFFICER
@@ -1282,8 +1222,7 @@ paths:
       tags:
         - HR
       summary: Return corrected request to approval queue
-      description: Unimplemented legacy design. Revalidate relevant clearance
-        evidence; exact institutional re-approval policy remains OPEN.
+      description: Unimplemented legacy design. Revalidate relevant clearance evidence; exact institutional re-approval policy remains OPEN.
       operationId: post_hr_cases__caseId__resume_approval
       x-required-roles:
         - HR_OFFICER
@@ -1353,8 +1292,7 @@ paths:
       tags:
         - HR
       summary: Cancel active clearance case
-      description: Unimplemented legacy design. Requires non-empty reason; cannot
-        cancel completed cases under MVP policy.
+      description: Unimplemented legacy design. Requires non-empty reason; cannot cancel completed cases under MVP policy.
       operationId: post_hr_cases__caseId__cancel
       x-required-roles:
         - HR_OFFICER
@@ -1424,8 +1362,7 @@ paths:
       tags:
         - Approver
       summary: List authority approval steps assigned to current user
-      description: Unimplemented legacy design. Default filter PENDING; only assigned
-        approver can decide.
+      description: Unimplemented legacy design. Default filter PENDING; only assigned approver can decide.
       operationId: get_approver_approvals
       x-required-roles:
         - APPROVER
@@ -1497,8 +1434,7 @@ paths:
       tags:
         - Approver
       summary: Read assigned clearance request for final review
-      description: Unimplemented legacy design. Only requests with approval assigned
-        to current approver.
+      description: Unimplemented legacy design. Only requests with approval assigned to current approver.
       operationId: get_approver_cases__caseId_
       x-required-roles:
         - APPROVER
@@ -1561,8 +1497,7 @@ paths:
       tags:
         - Approver
       summary: Human authority approves one pending step
-      description: "Unimplemented legacy design. Atomic transition: save
-        approver/position/time/audit; activate next or complete."
+      description: "Unimplemented legacy design. Atomic transition: save approver/position/time/audit; activate next or complete."
       operationId: post_approver_approvals__approvalId__approve
       x-required-roles:
         - APPROVER
@@ -1631,8 +1566,7 @@ paths:
       tags:
         - Approver
       summary: Human authority returns request with remarks
-      description: Unimplemented legacy design. Request becomes
-        RETURNED_FOR_CORRECTION and HR is notified.
+      description: Unimplemented legacy design. Request becomes RETURNED_FOR_CORRECTION and HR is notified.
       operationId: post_approver_approvals__approvalId__return
       x-required-roles:
         - APPROVER
@@ -1762,8 +1696,7 @@ paths:
       tags:
         - System Admin
       summary: List available clearance departments
-      description: Unimplemented legacy design. Catalog does not mean all departments
-        are mandatory.
+      description: Unimplemented legacy design. Catalog does not mean all departments are mandatory.
       operationId: get_admin_reference_departments
       x-required-roles:
         - SYSTEM_ADMIN
@@ -1824,8 +1757,7 @@ paths:
       tags:
         - System Admin
       summary: List authority positions
-      description: Unimplemented legacy design. Catalog does not mean all four
-        authorities sign every case.
+      description: Unimplemented legacy design. Catalog does not mean all four authorities sign every case.
       operationId: get_admin_reference_authorities
       x-required-roles:
         - SYSTEM_ADMIN
@@ -1886,8 +1818,7 @@ paths:
       tags:
         - System Admin
       summary: List versioned templates and mappings
-      description: Unimplemented legacy design. Review the Monday-confirmed category
-        mapping.
+      description: Unimplemented legacy design. Review the Monday-confirmed category mapping.
       operationId: get_admin_workflows
       x-required-roles:
         - SYSTEM_ADMIN
@@ -1947,8 +1878,7 @@ paths:
       tags:
         - System Admin
       summary: Create new workflow-template version
-      description: Unimplemented legacy design. Create a NEW version; do not modify a
-        version used by cases.
+      description: Unimplemented legacy design. Create a NEW version; do not modify a version used by cases.
       operationId: post_admin_workflows
       x-required-roles:
         - SYSTEM_ADMIN
@@ -2015,8 +1945,7 @@ paths:
       tags:
         - System Admin
       summary: Activate selected category template version
-      description: Unimplemented legacy design. Deactivate old template atomically for
-        the category; preserve old request snapshots.
+      description: Unimplemented legacy design. Deactivate old template atomically for the category; preserve old request snapshots.
       operationId: post_admin_workflows__templateId__activate
       x-required-roles:
         - SYSTEM_ADMIN
@@ -2079,8 +2008,7 @@ paths:
       tags:
         - System Admin
       summary: Set controlled/demo department record
-      description: Unimplemented legacy design. FYP simulation data only; never a real
-        Finance or HR DB write.
+      description: Unimplemented legacy design. FYP simulation data only; never a real Finance or HR DB write.
       operationId: put_admin_demo_data__employeeId___departmentId_
       x-required-roles:
         - SYSTEM_ADMIN
@@ -2150,8 +2078,7 @@ paths:
       tags:
         - System Admin
       summary: List system accounts and roles
-      description: Unimplemented legacy design. Useful for dashboard; accounts may be
-        seeded initially.
+      description: Unimplemented legacy design. Useful for dashboard; accounts may be seeded initially.
       operationId: get_admin_users
       x-required-roles:
         - SYSTEM_ADMIN
@@ -2211,8 +2138,7 @@ paths:
       tags:
         - System Admin
       summary: Create a role-based account
-      description: Unimplemented legacy design. No open self-registration; password is
-        hashed server-side.
+      description: Unimplemented legacy design. No open self-registration; password is hashed server-side.
       operationId: post_admin_users
       x-required-roles:
         - SYSTEM_ADMIN
@@ -2279,8 +2205,7 @@ paths:
       tags:
         - Certificates
       summary: Download authorized certificate PDF
-      description: Unimplemented legacy design. Employee own certificate; HR sees FC
-        case only.
+      description: Unimplemented legacy design. Employee own certificate; HR sees FC case only.
       operationId: get_certificates__certificateId__download
       x-required-roles:
         - EMPLOYEE
@@ -2340,8 +2265,7 @@ paths:
       tags:
         - Certificates
       summary: Public verification by unguessable QR token
-      description: Unimplemented legacy design. Return minimal identity/status data;
-        apply rate limiting, never expose approval private remarks.
+      description: Unimplemented legacy design. Return minimal identity/status data; apply rate limiting, never expose approval private remarks.
       operationId: get_verify__token_
       x-required-roles:
         - PUBLIC
@@ -2405,8 +2329,7 @@ paths:
       tags:
         - HR
       summary: Retired Employee HR operation
-      description: "Issue #37 removes this operation from the mounted API. Returns
-        route-not-found (404); do not call."
+      description: "Issue #37 removes this operation from the mounted API. Returns route-not-found (404); do not call."
       x-implementation-status: retired
       x-production-mounted: false
       x-required-roles:
@@ -2422,6 +2345,389 @@ paths:
                 $ref: "#/components/schemas/Error"
       operationId: post_hr_confirm_departments
       deprecated: true
+  /auth/student/signup/start:
+    post:
+      operationId: studentSignupStart
+      tags:
+        - Student signup
+      summary: Request a Student signup verification code
+      description: Normalize the exact university address and request an OTP only for an eligible, ready, unregistered roster row. The three user-entered profile fields may be blank in the roster. Generic 202 does not guarantee delivery. Mail is restricted to the configured test recipient. Signup requires explicitly enabled server mail configuration; otherwise valid requests return 503 SIGNUP_UNAVAILABLE.
+      security: []
+      x-implementation-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  format: email
+                  maxLength: 254
+                  description: Trim and lowercase before validating the exact domain students.riphah.edu.pk. Uppercase and surrounding whitespace are accepted by the server normalization step. Lookalike domains are rejected.
+              required:
+                - email
+              additionalProperties: false
+            example:
+              email: 000123@students.riphah.edu.pk
+      responses:
+        "202":
+          description: Generic response, including unknown, ineligible, unready, registered or throttled addresses. Does not guarantee mail delivery.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: no-store for responses from the signup router
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                required:
+                  - message
+                additionalProperties: false
+              example:
+                message: If the address is eligible for signup, a verification code will be sent.
+        "400":
+          description: Invalid request data
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: no-store for responses from the signup router
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                    additionalProperties: false
+                required:
+                  - error
+                additionalProperties: false
+              example:
+                error:
+                  code: VALIDATION_ERROR
+                  message: Invalid request data
+        "503":
+          description: Student signup is temporarily unavailable
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: no-store for responses from the signup router
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                    additionalProperties: false
+                required:
+                  - error
+                additionalProperties: false
+              example:
+                error:
+                  code: SIGNUP_UNAVAILABLE
+                  message: Student signup is temporarily unavailable
+      x-production-mounted: true
+      x-required-roles:
+        - PUBLIC
+  /auth/student/signup/verify:
+    post:
+      operationId: studentSignupVerify
+      tags:
+        - Student signup
+      summary: Verify the Student email OTP
+      description: Verify the six-digit string for the original email and roster identity. A successful verification issues a 10-minute single-use signup proof. No bearer token required. Signup requires explicitly enabled server mail configuration; otherwise valid requests return 503 SIGNUP_UNAVAILABLE.
+      security: []
+      x-implementation-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  format: email
+                  maxLength: 254
+                  description: Trim and lowercase before validating the exact domain students.riphah.edu.pk. Uppercase and surrounding whitespace are accepted by the server normalization step. Lookalike domains are rejected.
+                otp:
+                  type: string
+                  pattern: ^[0-9]{6}$
+                  description: Six-digit server-generated code; preserve leading zeroes.
+              required:
+                - email
+                - otp
+              additionalProperties: false
+            example:
+              email: 000123@students.riphah.edu.pk
+              otp: "001234"
+      responses:
+        "200":
+          description: Returns a one-time proof, valid for 600 seconds under current defaults.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: no-store for responses from the signup router
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  signupProof:
+                    type: string
+                    pattern: ^[a-f0-9]{64}$
+                    description: Short-lived single-use proof; treat as a secret.
+                  expiresIn:
+                    type: integer
+                    example: 600
+                required:
+                  - signupProof
+                  - expiresIn
+                additionalProperties: false
+              example:
+                signupProof: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                expiresIn: 600
+        "400":
+          description: Invalid input or rejected credential.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: no-store for responses from the signup router
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                          - INVALID_SIGNUP_CODE
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                    additionalProperties: false
+                required:
+                  - error
+                additionalProperties: false
+              example:
+                error:
+                  code: INVALID_SIGNUP_CODE
+                  message: Invalid or expired verification code
+        "503":
+          description: Student signup is temporarily unavailable
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: no-store for responses from the signup router
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                    additionalProperties: false
+                required:
+                  - error
+                additionalProperties: false
+              example:
+                error:
+                  code: SIGNUP_UNAVAILABLE
+                  message: Student signup is temporarily unavailable
+      x-production-mounted: true
+      x-required-roles:
+        - PUBLIC
+  /auth/student/signup/complete:
+    post:
+      operationId: studentSignupComplete
+      tags:
+        - Student signup
+      summary: Create the Student account and consume the signup proof
+      description: Use the actual signup proof, matching passwords and the three Student-entered profile fields. The official email, name, SAP ID and program come from the roster. Account creation, profile insertion and proof consumption are atomic. No JWT is issued until shared login. Signup requires explicitly enabled server mail configuration; otherwise valid requests return 503 SIGNUP_UNAVAILABLE.
+      security: []
+      x-implementation-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                signupProof:
+                  type: string
+                  pattern: ^[a-f0-9]{64}$
+                  description: Short-lived single-use proof; treat as a secret.
+                password:
+                  type: string
+                  minLength: 12
+                  maxLength: 128
+                  format: password
+                  writeOnly: true
+                confirmPassword:
+                  type: string
+                  minLength: 12
+                  maxLength: 128
+                  format: password
+                  writeOnly: true
+                  description: Must exactly match password.
+                registrationNumber:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                  description: Student-entered nonblank text; trim outer whitespace, reject control characters, preserve leading zeros. Do not infer a format.
+                fatherName:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                  description: Student-entered nonblank text; trim outer whitespace, reject control characters, preserve leading zeros. Do not infer a format.
+                semester:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                  description: Student-entered nonblank text; trim outer whitespace, reject control characters, preserve leading zeros. Do not infer a format.
+              required:
+                - signupProof
+                - password
+                - confirmPassword
+                - registrationNumber
+                - fatherName
+                - semester
+              additionalProperties: false
+            example:
+              signupProof: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+              password: Fictional-password-123!
+              confirmPassword: Fictional-password-123!
+              registrationNumber: "000045"
+              fatherName: Fictional Parent
+              semester: "08"
+      responses:
+        "201":
+          description: Account and Student profile created atomically; no JWT is issued by signup.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: no-store for responses from the signup router
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                required:
+                  - message
+                additionalProperties: false
+              example:
+                message: Student signup completed. Sign in with your account.
+        "400":
+          description: Invalid input or rejected credential.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: no-store for responses from the signup router
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                          - INVALID_SIGNUP_PROOF
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                    additionalProperties: false
+                required:
+                  - error
+                additionalProperties: false
+              example:
+                error:
+                  code: INVALID_SIGNUP_PROOF
+                  message: Invalid or expired signup proof
+        "503":
+          description: Student signup is temporarily unavailable
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: no-store for responses from the signup router
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                    additionalProperties: false
+                required:
+                  - error
+                additionalProperties: false
+              example:
+                error:
+                  code: SIGNUP_UNAVAILABLE
+                  message: Student signup is temporarily unavailable
+      x-production-mounted: true
+      x-required-roles:
+        - PUBLIC
 components:
   responses:
     StudentUnauthorized:
@@ -2437,17 +2743,13 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
     StudentNotFound:
-      description: 404 STUDENT_PROFILE_NOT_FOUND for an absent linked profile, or
-        NOT_FOUND for a missing or foreign request. Foreign existence is never
-        disclosed.
+      description: 404 STUDENT_PROFILE_NOT_FOUND for an absent linked profile, or NOT_FOUND for a missing or foreign request. Foreign existence is never disclosed.
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
     StudentValidationError:
-      description: 422 VALIDATION_ERROR for invalid fields, UUID or query parameters;
-        PROFILE_MISMATCH for submitted academic values differing from the stored
-        profile.
+      description: 422 VALIDATION_ERROR for invalid fields, UUID or query parameters; PROFILE_MISMATCH for submitted academic values differing from the stored profile.
       content:
         application/json:
           schema:
@@ -2459,19 +2761,13 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
     EmployeeUnauthorized:
-      description: Shared verifier returns UNAUTHORIZED for absent/invalid/expired
-        tokens, inactive/absent users or signed/database role mismatch. The
-        Employee principal/service seam can return UNAUTHENTICATED for a
-        missing/malformed principal or absent user.
+      description: Shared verifier returns UNAUTHORIZED for absent/invalid/expired tokens, inactive/absent users or signed/database role mismatch. The Employee principal/service seam can return UNAUTHENTICATED for a missing/malformed principal or absent user.
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
     EmployeeForbidden:
-      description: Shared role gate rejects non-EMPLOYEE accounts; the Employee
-        service also rejects ineligible role/activity or non-FC profiles;
-        FORBIDDEN. An inactive user detected by shared authentication returns
-        401 first.
+      description: Shared role gate rejects non-EMPLOYEE accounts; the Employee service also rejects ineligible role/activity or non-FC profiles; FORBIDDEN. An inactive user detected by shared authentication returns 401 first.
       content:
         application/json:
           schema:
@@ -2483,8 +2779,7 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
     EmployeeConflict:
-      description: Existing nonterminal case, request-code conflict or concurrent case
-        creation conflict
+      description: Existing nonterminal case, request-code conflict or concurrent case creation conflict
       content:
         application/json:
           schema:
@@ -2496,22 +2791,19 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
     EmployeeConfigurationError:
-      description: Active category workflow missing or configuration ineligible;
-        WORKFLOW_NOT_CONFIGURED or WORKFLOW_CONFIGURATION_INVALID
+      description: Active category workflow missing or configuration ineligible; WORKFLOW_NOT_CONFIGURED or WORKFLOW_CONFIGURATION_INVALID
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
     EmployeeInternalError:
-      description: Unexpected failure; INTERNAL_SERVER_ERROR without driver details or
-        credentials
+      description: Unexpected failure; INTERNAL_SERVER_ERROR without driver details or credentials
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
     StudentUnavailable:
-      description: 503 STUDENT_CONFIGURATION_INVALID, REQUEST_REFERENCE_UNAVAILABLE or
-        REQUEST_CREATION_UNAVAILABLE. No partial submission is committed.
+      description: 503 STUDENT_CONFIGURATION_INVALID, REQUEST_REFERENCE_UNAVAILABLE or REQUEST_CREATION_UNAVAILABLE. No partial submission is committed.
       content:
         application/json:
           schema:
@@ -2521,9 +2813,7 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: Current HS256 JWT; issuer e-clearance-backend, audience
-        e-clearance-api, shared users.id in sub. Shared verifier reloads the
-        active user and checks signed/database role agreement.
+      description: Current HS256 JWT; issuer e-clearance-backend, audience e-clearance-api, shared users.id in sub. Shared verifier reloads the active user and checks signed/database role agreement.
   parameters:
     caseId:
       name: caseId
@@ -2610,8 +2900,7 @@ components:
         sapId:
           type: string
           readOnly: true
-          description: Unique opaque SAP string from student_profiles.sap_id; preserve
-            case and leading zeros.
+          description: Unique opaque SAP string from student_profiles.sap_id; preserve case and leading zeros.
         studentName:
           type: string
           readOnly: true
@@ -2620,28 +2909,23 @@ components:
           type: string
           minLength: 1
           pattern: \S
-          description: Nonblank string, retained exactly; must match the stored profile on
-            submission.
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
         fatherName:
           type: string
           minLength: 1
           pattern: \S
-          description: Nonblank string, retained exactly; must match the stored profile on
-            submission.
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
         program:
           type: string
           minLength: 1
           pattern: \S
-          description: Nonblank string, retained exactly; must match the stored profile on
-            submission.
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
         semester:
           type: string
           minLength: 1
           pattern: \S
-          description: Nonblank string, retained exactly; must match the stored profile on
-            submission.
-      description: Linked profile resolved using verified JWT users.id. No client
-        owner selector or profile editing endpoint.
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
+      description: Linked profile resolved using verified JWT users.id. No client owner selector or profile editing endpoint.
     StudentRequestReason:
       type: string
       enum:
@@ -2661,30 +2945,25 @@ components:
           type: string
           minLength: 1
           pattern: \S
-          description: Nonblank string, retained exactly; must match the stored profile on
-            submission.
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
         fatherName:
           type: string
           minLength: 1
           pattern: \S
-          description: Nonblank string, retained exactly; must match the stored profile on
-            submission.
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
         program:
           type: string
           minLength: 1
           pattern: \S
-          description: Nonblank string, retained exactly; must match the stored profile on
-            submission.
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
         semester:
           type: string
           minLength: 1
           pattern: \S
-          description: Nonblank string, retained exactly; must match the stored profile on
-            submission.
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
         reason:
           $ref: "#/components/schemas/StudentRequestReason"
-      description: Exactly five fields. Academic strings must exactly match PostgreSQL
-        profile values. Identity and status fields are rejected.
+      description: Exactly five fields. Academic strings must exactly match PostgreSQL profile values. Identity and status fields are rejected.
     StudentDepartmentCode:
       type: string
       enum:
@@ -2730,10 +3009,7 @@ components:
         remarks:
           type: string
           nullable: true
-          description: Nullable approved configured plain text (up to 500 characters) from
-            separate student-visible storage. Never historical private remarks
-            or raw evidence. Null when wording is not configured or for cleared
-            rows.
+          description: Nullable approved configured plain text (up to 500 characters) from separate student-visible storage. Never historical private remarks or raw evidence. Null when wording is not configured or for cleared rows.
           maxLength: 500
         updatedAt:
           type: string
@@ -2742,9 +3018,7 @@ components:
           nullable: true
           description: Null until an actual department update is recorded.
       description: >-
-        The response includes all five persisted department results. For sequential
-        requests, WAITING marks a required department whose check is queued behind
-        an earlier hold. The server computes and saves results from department evidence.
+        The response includes all five persisted department results. For sequential requests, WAITING marks a required department whose check is queued behind an earlier hold. The server computes and saves results from department evidence.
       oneOf:
         - properties:
             applicability:
@@ -2790,8 +3064,7 @@ components:
         requestReference:
           type: string
           readOnly: true
-          description: "Stable Student reference: SC- followed by 32 uppercase UUID hex
-            characters. Not an ordered sequence."
+          description: "Stable Student reference: SC- followed by 32 uppercase UUID hex characters. Not an ordered sequence."
         reason:
           $ref: "#/components/schemas/StudentRequestReason"
         status:
@@ -2835,8 +3108,7 @@ components:
         requestReference:
           type: string
           readOnly: true
-          description: "Stable Student reference: SC- followed by 32 uppercase UUID hex
-            characters. Not an ordered sequence."
+          description: "Stable Student reference: SC- followed by 32 uppercase UUID hex characters. Not an ordered sequence."
         reason:
           $ref: "#/components/schemas/StudentRequestReason"
         status:
@@ -2857,8 +3129,7 @@ components:
         sapId:
           type: string
           readOnly: true
-          description: Unique opaque SAP string from student_profiles.sap_id; preserve
-            case and leading zeros.
+          description: Unique opaque SAP string from student_profiles.sap_id; preserve case and leading zeros.
         studentName:
           type: string
           readOnly: true
@@ -2867,34 +3138,29 @@ components:
           type: string
           minLength: 1
           pattern: \S
-          description: Nonblank string, retained exactly; must match the stored profile on
-            submission.
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
         fatherName:
           type: string
           minLength: 1
           pattern: \S
-          description: Nonblank string, retained exactly; must match the stored profile on
-            submission.
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
         program:
           type: string
           minLength: 1
           pattern: \S
-          description: Nonblank string, retained exactly; must match the stored profile on
-            submission.
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
         semester:
           type: string
           minLength: 1
           pattern: \S
-          description: Nonblank string, retained exactly; must match the stored profile on
-            submission.
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
         departments:
           type: array
           minItems: 5
           maxItems: 5
           items:
             $ref: "#/components/schemas/StudentDepartment"
-      description: Submission-time profile identity and academic snapshots. Subsequent
-        profile changes do not rewrite this request.
+      description: Submission-time profile identity and academic snapshots. Subsequent profile changes do not rewrite this request.
     StudentProgress:
       type: object
       required:
@@ -2920,18 +3186,14 @@ components:
         undeterminedCount:
           type: integer
           minimum: 0
-      description: Counts are independent. Exemptions and unresolved applicability are
-        tracked separately from clearances.
+      description: Counts are independent. Exemptions and unresolved applicability are tracked separately from clearances.
     StudentRequestStatus:
       type: string
       enum:
         - IN_PROGRESS
         - COMPLETED
         - CANCELLED
-      description: Only IN_PROGRESS occupies the active slot. Closed requests retain
-        their outcome and a recorded closedAt. Automatic completion requires the
-        configured DEPARTMENTS_ONLY policy and five resolved, valid department
-        rows.
+      description: Only IN_PROGRESS occupies the active slot. Closed requests retain their outcome and a recorded closedAt. Automatic completion requires the configured DEPARTMENTS_ONLY policy and five resolved, valid department rows.
     StudentDashboard:
       type: object
       required:
@@ -2963,8 +3225,7 @@ components:
             requestReference:
               type: string
               readOnly: true
-              description: "Stable Student reference: SC- followed by 32 uppercase UUID hex
-                characters. Not an ordered sequence."
+              description: "Stable Student reference: SC- followed by 32 uppercase UUID hex characters. Not an ordered sequence."
             reason:
               $ref: "#/components/schemas/StudentRequestReason"
             status:
@@ -3012,8 +3273,7 @@ components:
             undeterminedCount:
               type: integer
               minimum: 0
-          description: Counts are independent. Exemptions and unresolved applicability are
-            tracked separately from clearances.
+          description: Counts are independent. Exemptions and unresolved applicability are tracked separately from clearances.
           nullable: true
         history:
           type: object
@@ -3044,8 +3304,7 @@ components:
                 requestReference:
                   type: string
                   readOnly: true
-                  description: "Stable Student reference: SC- followed by 32 uppercase UUID hex
-                    characters. Not an ordered sequence."
+                  description: "Stable Student reference: SC- followed by 32 uppercase UUID hex characters. Not an ordered sequence."
                 reason:
                   $ref: "#/components/schemas/StudentRequestReason"
                 status:
@@ -3065,8 +3324,7 @@ components:
                   nullable: true
               nullable: true
     LoginRequest:
-      description: Exactly one identifier key and password; identifier serves a single
-        Email or SAP ID input.
+      description: Exactly one identifier key and password; identifier serves a single Email or SAP ID input.
       oneOf:
         - type: object
           properties:
@@ -3087,8 +3345,7 @@ components:
               type: string
               minLength: 1
               pattern: \S
-              description: Opaque Student SAP; trim surrounding whitespace, preserving case
-                and leading zeros.
+              description: Opaque Student SAP; trim surrounding whitespace, preserving case and leading zeros.
             password:
               type: string
               minLength: 1
@@ -3102,8 +3359,7 @@ components:
               type: string
               minLength: 1
               pattern: \S
-              description: Trim surrounding whitespace; resolve email or exact Student SAP,
-                refusing ambiguous accounts.
+              description: Trim surrounding whitespace; resolve email or exact Student SAP, refusing ambiguous accounts.
             password:
               type: string
               minLength: 1
@@ -3136,8 +3392,7 @@ components:
       additionalProperties: false
     CurrentUser:
       type: object
-      description: Verified active shared account. Role comes from the signed token
-        and database agreement.
+      description: Verified active shared account. Role comes from the signed token and database agreement.
       properties:
         id: &a1
           type: string
@@ -3179,16 +3434,12 @@ components:
       additionalProperties: false
     CreateEmployeeCaseRequest:
       type: object
-      description: Strict existing Employee form. Server selects the configured
-        fourteen-area canonical workflow. Questionnaire, role, identity, status
-        and template fields are rejected. Missing sequential configuration
-        returns 503.
+      description: Strict existing Employee form. Server selects the configured fourteen-area canonical workflow. Questionnaire, role, identity, status and template fields are rejected. Missing sequential configuration returns 503.
       properties:
         lastWorkingDate:
           type: string
           format: date
-          description: A real ISO calendar date with year 0001 through 9999; no
-            institutional date cutoff is assumed.
+          description: A real ISO calendar date with year 0001 through 9999; no institutional date cutoff is assumed.
           pattern: ^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}$
         reasonForLeaving:
           type: string
@@ -3452,14 +3703,11 @@ components:
             - SKIPPED
             - ACTION_REQUIRED
             - NOT_APPLICABLE
-          description: For sequential cases OUTSTANDING maps to ACTION_REQUIRED and
-            SKIPPED maps to NOT_APPLICABLE. Historical stages retain their
-            original enum values.
+          description: For sequential cases OUTSTANDING maps to ACTION_REQUIRED and SKIPPED maps to NOT_APPLICABLE. Historical stages retain their original enum values.
         outstandingNote:
           type: string
           nullable: true
-          description: Safe configured or generic actionable text for paused or incomplete
-            verification; null otherwise. Historical values retained.
+          description: Safe configured or generic actionable text for paused or incomplete verification; null otherwise. Historical values retained.
         startedAt:
           type: string
           format: date-time
@@ -3507,8 +3755,7 @@ components:
       additionalProperties: false
     EmployeeApproval:
       type: object
-      description: Employee-facing approval progress; no assigned-user identity or
-        private remarks.
+      description: Employee-facing approval progress; no assigned-user identity or private remarks.
       properties:
         id: *a1
         positionId: *a1
@@ -3532,9 +3779,7 @@ components:
       additionalProperties: false
     EmployeeCaseProgress:
       type: object
-      description: Persisted stage counts. In sequential cases outstandingStages
-        counts ACTION_REQUIRED and skippedStages counts NOT_APPLICABLE. Locked
-        later departments are included only in totalStages.
+      description: Persisted stage counts. In sequential cases outstandingStages counts ACTION_REQUIRED and skippedStages counts NOT_APPLICABLE. Locked later departments are included only in totalStages.
       properties:
         totalStages:
           type: integer
@@ -3572,9 +3817,7 @@ components:
             - RETURNED_FOR_CORRECTION
             - COMPLETED
             - CANCELLED
-          description: New sequential cases use IN_PROGRESS, ACTION_REQUIRED and
-            COMPLETED. PENDING_HR_VERIFICATION and other prior lifecycle values
-            are historical only.
+          description: New sequential cases use IN_PROGRESS, ACTION_REQUIRED and COMPLETED. PENDING_HR_VERIFICATION and other prior lifecycle values are historical only.
         reasonForLeaving:
           type: string
         lastWorkingDate: *a2
@@ -3621,9 +3864,7 @@ components:
             - null
           nullable: true
           deprecated: true
-          description: Historical compatibility only. New sequential cases return null
-            (confirmedDepartmentIds returns an empty array). Not accepted in
-            submissions.
+          description: Historical compatibility only. New sequential cases return null (confirmedDepartmentIds returns an empty array). Not accepted in submissions.
         questionnaireAnswers:
           type: object
           properties:
@@ -3727,9 +3968,7 @@ components:
             - pharmacy
             - headOfDepartment
           additionalProperties: false
-          description: Historical compatibility only. New sequential cases return null
-            (confirmedDepartmentIds returns an empty array). Not accepted in
-            submissions.
+          description: Historical compatibility only. New sequential cases return null (confirmedDepartmentIds returns an empty array). Not accepted in submissions.
           nullable: true
           deprecated: true
         departmentRecommendation:
@@ -3767,9 +4006,7 @@ components:
             - ruleVersion
             - departments
           additionalProperties: false
-          description: Historical compatibility only. New sequential cases return null
-            (confirmedDepartmentIds returns an empty array). Not accepted in
-            submissions.
+          description: Historical compatibility only. New sequential cases return null (confirmedDepartmentIds returns an empty array). Not accepted in submissions.
           nullable: true
           deprecated: true
         hrSelection:
@@ -3787,18 +4024,14 @@ components:
           additionalProperties: false
           nullable: true
           deprecated: true
-          description: Historical compatibility only. New sequential cases return null
-            (confirmedDepartmentIds returns an empty array). Not accepted in
-            submissions.
+          description: Historical compatibility only. New sequential cases return null (confirmedDepartmentIds returns an empty array). Not accepted in submissions.
         confirmedDepartmentIds:
           type: array
           items:
             type: string
             format: uuid
           uniqueItems: true
-          description: Historical compatibility only. New sequential cases return null
-            (confirmedDepartmentIds returns an empty array). Not accepted in
-            submissions.
+          description: Historical compatibility only. New sequential cases return null (confirmedDepartmentIds returns an empty array). Not accepted in submissions.
           deprecated: true
         workflow:
           type: string
@@ -3808,13 +4041,10 @@ components:
           type: string
           format: uuid
           nullable: true
-          description: Current paused or incomplete department UUID; null when resolved.
-            Not a stage ID.
+          description: Current paused or incomplete department UUID; null when resolved. Not a stage ID.
         certificateEligible:
           type: boolean
-          description: True only for a completed valid fourteen-department sequential case
-            with resolved decisions and no open issues or approvals. Does not
-            issue a PDF.
+          description: True only for a completed valid fourteen-department sequential case with resolved decisions and no open issues or approvals. Does not issue a PDF.
       required:
         - id
         - requestCode
@@ -3838,9 +4068,7 @@ components:
         - hrSelection
         - confirmedDepartmentIds
       additionalProperties: false
-      description: Persisted owned case. Sequential-only fields are present for
-        EMPLOYEE_SEQUENTIAL_V1; historical cases retain legacy fields and
-        statuses. Reads never evaluate rules.
+      description: Persisted owned case. Sequential-only fields are present for EMPLOYEE_SEQUENTIAL_V1; historical cases retain legacy fields and statuses. Reads never evaluate rules.
     CaseList:
       type: array
       items:
@@ -4040,8 +4268,7 @@ components:
         - RETURNED_FOR_CORRECTION
         - COMPLETED
         - CANCELLED
-      description: Includes historical values for persisted case compatibility. No new
-        sequential submission enters PENDING_HR_VERIFICATION.
+      description: Includes historical values for persisted case compatibility. No new sequential submission enters PENDING_HR_VERIFICATION.
     QuestionnaireAnswers:
       type: object
       properties:
@@ -4145,10 +4372,7 @@ components:
         - pharmacy
         - headOfDepartment
       additionalProperties: false
-      description: Fourteen explicit answers for the configured v1 contract. Keys are
-        not institutional department codes or verified question wording; never
-        default omitted answers. Server activation requires approved
-        configuration.
+      description: Fourteen explicit answers for the configured v1 contract. Keys are not institutional department codes or verified question wording; never default omitted answers. Server activation requires approved configuration.
     DepartmentRecommendation:
       type: object
       properties:
@@ -4184,9 +4408,7 @@ components:
         - ruleVersion
         - departments
       additionalProperties: false
-      description: Immutable advice, never assignment. UNAVAILABLE has null
-        ruleVersion and empty departments; AVAILABLE has the configured rule
-        version and safe reasons. Legacy cases have null recommendation.
+      description: Immutable advice, never assignment. UNAVAILABLE has null ruleVersion and empty departments; AVAILABLE has the configured rule version and safe reasons. Legacy cases have null recommendation.
     HrEmployeeCase:
       type: object
       properties:
@@ -4357,10 +4579,7 @@ components:
             - pharmacy
             - headOfDepartment
           additionalProperties: false
-          description: Fourteen explicit answers for the configured v1 contract. Keys are
-            not institutional department codes or verified question wording;
-            never default omitted answers. Server activation requires approved
-            configuration.
+          description: Fourteen explicit answers for the configured v1 contract. Keys are not institutional department codes or verified question wording; never default omitted answers. Server activation requires approved configuration.
           nullable: true
         departmentRecommendation:
           type: object
@@ -4397,9 +4616,7 @@ components:
             - ruleVersion
             - departments
           additionalProperties: false
-          description: Immutable advice, never assignment. UNAVAILABLE has null
-            ruleVersion and empty departments; AVAILABLE has the configured rule
-            version and safe reasons. Legacy cases have null recommendation.
+          description: Immutable advice, never assignment. UNAVAILABLE has null ruleVersion and empty departments; AVAILABLE has the configured rule version and safe reasons. Legacy cases have null recommendation.
           nullable: true
         hrSelection:
           type: object
@@ -4425,9 +4642,7 @@ components:
             type: string
             format: uuid
           uniqueItems: true
-          description: Only selected persisted stages accompanied by genuine HR
-            confirmation. Empty before HR and for legacy cases, irrespective of
-            historical stages.
+          description: Only selected persisted stages accompanied by genuine HR confirmation. Empty before HR and for legacy cases, irrespective of historical stages.
       required:
         - id
         - requestCode
@@ -4451,8 +4666,7 @@ components:
         - hrSelection
         - confirmedDepartmentIds
       additionalProperties: false
-      description: Staff case projection. Only authenticated scoped HR receives actual
-        selecting HR user ID.
+      description: Staff case projection. Only authenticated scoped HR receives actual selecting HR user ID.
     HrCase:
       type: object
       properties:
@@ -4480,9 +4694,7 @@ components:
           minItems: 1
           maxItems: 14
           uniqueItems: true
-          description: Case-insensitive UUID uniqueness; explicit selected set. Empty sets
-            rejected. Server configuration controls valid catalog and category
-            coverage.
+          description: Case-insensitive UUID uniqueness; explicit selected set. Empty sets rejected. Server configuration controls valid catalog and category coverage.
         expectedSelectionRevision:
           type: integer
           minimum: 0

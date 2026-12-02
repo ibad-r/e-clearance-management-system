@@ -23,7 +23,7 @@ describe("Issue 40 signup input boundaries", () => {
   });
   it("does not accept client-supplied identity or role", () => {
     expect(signupStartSchema.safeParse({ email, sapId: "000123", role: "STUDENT" }).success).toBe(false);
-    expect(signupCompleteSchema.safeParse({ signupProof: proof, password, confirmPassword: password, role: "SYSTEM_ADMIN" }).success).toBe(false);
+    expect(signupCompleteSchema.safeParse({ signupProof: proof, password, registrationNumber: "DEMO-REG-001", fatherName: "Fictional Parent", semester: "8", confirmPassword: password, role: "SYSTEM_ADMIN" }).success).toBe(false);
   });
   it("preserves zero-prefixed OTPs as text", () => {
     expect(signupVerifySchema.parse({ email, otp: "001234" }).otp).toBe("001234");
@@ -32,18 +32,28 @@ describe("Issue 40 signup input boundaries", () => {
     expect(signupVerifySchema.safeParse({ email, otp }).success).toBe(false);
   });
   it("accepts a well-formed proof and matching password", () => {
-    expect(signupCompleteSchema.safeParse({ signupProof: proof, password, confirmPassword: password }).success).toBe(true);
+    expect(signupCompleteSchema.safeParse({ signupProof: proof, password, registrationNumber: "DEMO-REG-001", fatherName: "Fictional Parent", semester: "8", confirmPassword: password }).success).toBe(true);
   });
   it("rejects mismatched password confirmation", () => {
-    expect(signupCompleteSchema.safeParse({ signupProof: proof, password, confirmPassword: password + "x" }).success).toBe(false);
+    expect(signupCompleteSchema.safeParse({ signupProof: proof, password, registrationNumber: "DEMO-REG-001", fatherName: "Fictional Parent", semester: "8", confirmPassword: password + "x" }).success).toBe(false);
   });
   it("rejects short and excessively long passwords", () => {
     for (const value of ["short", "x".repeat(129)]) {
-      expect(signupCompleteSchema.safeParse({ signupProof: proof, password: value, confirmPassword: value }).success).toBe(false);
+      expect(signupCompleteSchema.safeParse({ signupProof: proof, password: value, registrationNumber: "DEMO-REG-001", fatherName: "Fictional Parent", semester: "8", confirmPassword: value }).success).toBe(false);
+    }
+  });
+  it("requires all three profile fields, rejects blank values and preserves text", () => {
+    const valid = { signupProof: proof, password, confirmPassword: password,
+      registrationNumber: " 0001 ", fatherName: "Fictional Parent", semester: "08" };
+    expect(signupCompleteSchema.parse(valid).registrationNumber).toBe("0001");
+    expect(signupCompleteSchema.parse(valid).semester).toBe("08");
+    for (const key of ["registrationNumber", "fatherName", "semester"] as const) {
+      expect(signupCompleteSchema.safeParse({ ...valid, [key]: " " }).success).toBe(false);
+      expect(signupCompleteSchema.safeParse({ ...valid, [key]: undefined }).success).toBe(false);
     }
   });
   it("rejects malformed proof values", () => {
-    expect(signupCompleteSchema.safeParse({ signupProof: "bad", password, confirmPassword: password }).success).toBe(false);
+    expect(signupCompleteSchema.safeParse({ signupProof: "bad", password, registrationNumber: "DEMO-REG-001", fatherName: "Fictional Parent", semester: "8", confirmPassword: password }).success).toBe(false);
   });
 });
 

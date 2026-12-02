@@ -3,6 +3,7 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import { db } from "./db";
+import { readStudentMockData, type StudentMockTransaction } from "./db/student-mock";
 import { errorHandler } from "./middleware/errorHandler";
 import { requireAuth } from "./middleware/requireAuth";
 import { requireRole } from "./middleware/requireRole";
@@ -17,6 +18,10 @@ import { createStudentService } from "./modules/student/student.service";
 import { loadClearanceOptions } from "./modules/verification/clearance.config";
 
 const clearanceOptions = loadClearanceOptions();
+const mockClearanceEnabled = process.env.STUDENT_MOCK_CLEARANCE_ENABLED === "true";
+if (mockClearanceEnabled && !["development", "test"].includes(process.env.NODE_ENV ?? "")) {
+  throw new Error("Student mock clearance requires a development or test environment");
+}
 
 export const app = express();
 
@@ -57,7 +62,10 @@ app.use(
   "/api/v1/student",
   requireAuth,
   requireRole("STUDENT"),
-  createStudentRouter(createStudentService(db, clearanceOptions.student), (req) => req.auth
+  createStudentRouter(createStudentService(db, {
+    ...clearanceOptions.student,
+    ...(mockClearanceEnabled ? { sequentialDataProvider: (sapId: string, tx: StudentMockTransaction) => readStudentMockData(tx, sapId) } : {}),
+  }), (req) => req.auth
     ? { userId: req.auth.userId, role: req.auth.role } : undefined),
 );
 

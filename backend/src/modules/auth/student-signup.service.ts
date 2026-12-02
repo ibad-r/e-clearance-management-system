@@ -15,12 +15,9 @@ export interface SignupServiceOptions {
   now?: () => number;
 }
 
-function ready(row: SignupRosterRow | null, email: string): row is SignupRosterRow & {
-  registrationNumber: string; fatherName: string; semester: string;
-} {
+function ready(row: SignupRosterRow | null, email: string): row is SignupRosterRow {
   return !!row && row.email === email && row.eligible && row.ready
-    && [row.sapId, row.fullName, row.programCode, row.programName,
-      row.registrationNumber, row.fatherName, row.semester].every(
+    && [row.sapId, row.fullName, row.programCode, row.programName].every(
       value => typeof value === "string" && value.trim().length > 0);
 }
 
@@ -95,7 +92,7 @@ export function createStudentSignupService(options: SignupServiceOptions) {
     },
 
     async complete(raw: unknown) {
-      const { signupProof, password } = signupCompleteSchema.parse(raw);
+      const { signupProof, password, registrationNumber, fatherName, semester } = signupCompleteSchema.parse(raw);
       const digest = digests.proof(signupProof);
       return store.transaction(async tx => {
         if (!await tx.takeRateLimit(rateKey("global-complete", "all"), now(), 60_000, 60)) return null;
@@ -120,8 +117,8 @@ export function createStudentSignupService(options: SignupServiceOptions) {
         const consumedAt = now();
         if (challenge.proofExpiresAt <= consumedAt) return null;
         await tx.createStudent({ email: row.email, sapId: row.sapId, fullName: row.fullName,
-          program: row.programName, registrationNumber: row.registrationNumber,
-          fatherName: row.fatherName, semester: row.semester, passwordHash });
+          program: row.programName, registrationNumber,
+          fatherName, semester, passwordHash });
         await tx.saveChallenge({ ...challenge, consumedAt, proofDigest: null, proofExpiresAt: null });
         return { message: "Student signup completed. Sign in with your account." };
       });

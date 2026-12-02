@@ -26,7 +26,7 @@ function setup(rows = [row]) {
     if (!verified) throw new Error("Expected fictional verification");
     return verified.signupProof;
   };
-  const complete = (signupProof: string) => service.complete({ signupProof, password, confirmPassword: password });
+  const complete = (signupProof: string) => service.complete({ signupProof, password, registrationNumber: "DEMO-REG-001", fatherName: "Fictional Parent", semester: "8", confirmPassword: password });
   return { ...fixture, service, otp, verify, complete, advance: (ms: number) => { time += ms; } };
 }
 
@@ -40,11 +40,20 @@ describe("Issue 40 signup service against fictional transactional fixtures", () 
     expect(challenge?.otpDigest).not.toBe(f.otp());
     expect(challenge?.sapId).toBe("000123");
   });
-  it.each([{ ...row, eligible: false }, { ...row, ready: false }, { ...row, semester: null }])("returns generic start without sending for unavailable roster", async unavailable => {
+  it.each([{ ...row, eligible: false }, { ...row, ready: false }])("returns generic start without sending for unavailable roster", async unavailable => {
     const f = setup([unavailable]);
     expect(await f.service.start({ email: row.email })).toEqual(signupStartResponse);
     expect(f.sent).toHaveLength(0);
     expect(f.snapshot().challenges.size).toBe(0);
+  });
+  it("accepts a ready roster without optional profile fields and saves Student-entered fields", async () => {
+    const f = setup([{ ...row, registrationNumber: null, fatherName: null, semester: null }]);
+    const proof = await f.verify();
+    await expect(f.service.complete({ signupProof: proof, password, confirmPassword: password })).rejects.toBeDefined();
+    expect(f.snapshot().accounts.size).toBe(0);
+    expect(f.snapshot().challenges.get(row.email)?.consumedAt).toBeNull();
+    expect(await f.complete(proof)).not.toBeNull();
+    expect(f.snapshot().accounts.get(row.email)).toMatchObject({ registrationNumber: "DEMO-REG-001", fatherName: "Fictional Parent", semester: "8", sapId: "000123" });
   });
   it("returns the same response for unknown email", async () => {
     const f = setup([]);
