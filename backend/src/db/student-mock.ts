@@ -44,7 +44,9 @@ export async function readStudentMockData(tx: StudentMockTransaction, sapId: str
   const fees = await tx.select().from(schema.mockFeeChallans).where(eq(schema.mockFeeChallans.sapId, sapId));
   const service = await tx.select().from(schema.mockServiceHolds).where(eq(schema.mockServiceHolds.sapId, sapId));
   const lab = await tx.select().from(schema.mockLabIssues).where(eq(schema.mockLabIssues.sapId, sapId));
-  const docs = await tx.select().from(schema.mockCoordinationDocs).where(eq(schema.mockCoordinationDocs.sapId, sapId));
+  const docs = row.requiredDocuments.length > 0
+    ? await tx.select().from(schema.mockCoordinationDocs).where(eq(schema.mockCoordinationDocs.sapId, sapId))
+    : [];
   const submitted = new Set(docs.filter(({ submittedAt }) => submittedAt !== null).map(({ documentType }) => documentType));
   const today = pkDate.format(at);
 

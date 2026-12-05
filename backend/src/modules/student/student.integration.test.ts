@@ -31,7 +31,7 @@ describe("Student PostgreSQL services", { concurrent: false }, () => {
   beforeAll(async () => {
     connection = await connectTestDatabase();
     database = drizzle({ client: connection.client, schema });
-    expect((await connection.client.query('SELECT count(*)::integer AS total FROM drizzle."__drizzle_migrations"')).rows[0].total).toBe(8);
+    expect((await connection.client.query('SELECT count(*)::integer AS total FROM drizzle."__drizzle_migrations"')).rows[0].total).toBe(9);
   });
   afterAll(async () => { await connection?.close(); });
   async function withFixture(run: (tx: Transaction, f: Awaited<ReturnType<typeof fixture>>) => Promise<void>) {

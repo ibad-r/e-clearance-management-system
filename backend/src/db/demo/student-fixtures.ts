@@ -38,7 +38,9 @@ function score(sapId: string, salt: string): number {
 }
 
 export function chooseMockHolds(sapId: string, program: Program, weights: readonly number[]): MockDepartment[] {
-  const applicable = mockDepartmentCodes.filter((code) => code !== "LABORATORY" || program.requiresLab);
+  const applicable = mockDepartmentCodes.filter((code) =>
+    (code !== "LABORATORY" || program.requiresLab)
+    && (code !== "COORDINATION_OFFICE" || program.requiredDocuments.length > 0));
   let draw = score(sapId, "hold-count") % 100;
   let count = 0;
   for (const weight of weights) {

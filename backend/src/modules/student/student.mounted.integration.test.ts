@@ -21,7 +21,7 @@ const partial = newSap();
 const other = newSap();
 const missing = newSap();
 const ids = [partial, other, missing, ...(mailpit ? [signupSap] : [])];
-const program = { code: "TEST45-HTTP-" + randomUUID().toUpperCase(), name: "Fictional HTTP " + randomUUID(), requiresLab: true, requiredDocuments: ["EXIT_FORM"] };
+const program = { code: "TEST45-HTTP-" + randomUUID().toUpperCase(), name: "Fictional HTTP " + randomUUID(), requiresLab: true, requiredDocuments: [] };
 const fields = { registrationNumber: "000045", fatherName: "Fictional Parent", semester: "08" };
 const submission = { ...fields, program: program.name, reason: "degree completed" };
 const password = randomBytes(24).toString("base64url");
@@ -141,6 +141,7 @@ describe("Issue 45 mounted PostgreSQL Student flows", () => {
     const path = `/api/v1/student/requests/${result.id}/recheck`;
     expect((await request(app).post(path).set("Authorization", `Bearer ${stranger.token}`)).status).toBe(404);
     const database = drizzle({ client: connection!.client, schema: s });
+    expect(await database.select().from(s.mockCoordinationDocs).where(eq(s.mockCoordinationDocs.sapId, partial))).toHaveLength(0);
     expect(await resolveStudentMockIssue(database, partial, "pay-fee", "FEE-01")).toMatchObject({ changed: true });
     // An earlier new hold must block completion even after the original fee hold is resolved.
     await database.transaction(async tx => {
@@ -155,6 +156,7 @@ describe("Issue 45 mounted PostgreSQL Student flows", () => {
       const checked = await request(app).post(path).set("Authorization", `Bearer ${token}`);
       expect(checked.status).toBe(200);
       expect(checked.body.data.status).toBe("COMPLETED");
+      expect(byCode(checked.body.data.departments).COORDINATION_OFFICE).toBe("CLEARED");
     }
     const [saved] = await database.select().from(s.studentRequests).where(eq(s.studentRequests.id, result.id));
     expect(saved?.status).toBe("COMPLETED");

@@ -14,7 +14,7 @@ const email = `${sapId}@students.riphah.edu.pk`;
 const password = "Fictional-issue45-password!";
 const fields = { registrationNumber: "000045", fatherName: "Fictional Parent", semester: "08" };
 const rollback = new Error("Rollback fictional signup data");
-const policy = parseSeedPolicy(JSON.stringify({ programs: [{ code: "TEST45-SIGNUP", name: "Fictional Signup Program", requiresLab: true, requiredDocuments: ["EXIT_FORM"] }], weights: [100, 0, 0, 0] }));
+const policy = parseSeedPolicy(JSON.stringify({ programs: [{ code: "TEST45-SIGNUP", name: "Fictional Signup Program", requiresLab: true, requiredDocuments: [] }], weights: [100, 0, 0, 0] }));
 
 describe("Issue 45 PostgreSQL signup", () => {
   let connection: TestDatabaseConnection;

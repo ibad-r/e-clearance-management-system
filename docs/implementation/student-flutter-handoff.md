@@ -64,4 +64,6 @@ Errors use `{error:{code,message}}`. 401 login again; 403 wrong role; 404 missin
 
 ## Activation and acceptance
 
-Server-only `STUDENT_MOCK_CLEARANCE_ENABLED=true` activates sequential reads in development/test. Disabled mode retains legacy behavior. Signup requires explicitly configured mail mode and HMAC key; see [signup environment handoff](issue-40-student-signup-handoff.md). Private roster import, approved Coordination document types and real SMTP test require project authority approval. The 81 roster rows include one program on hold; do not assume actual import counts until verified. Never commit source roster or credentials. Report actual tests separately in the Issue #45 pull request.
+Server-only `STUDENT_MOCK_CLEARANCE_ENABLED=true` activates sequential reads in development/test. Disabled mode retains legacy behavior. Signup requires explicitly configured mail mode and HMAC key. See the [signup environment handoff](issue-40-student-signup-handoff.md).
+
+For the approved roster, Coordination Office is the last required step. It stays `WAITING` while an earlier required department has a hold and clears automatically when all earlier required departments clear. There is no document submission step for these programs. The FYP book handover is an administrative note. The same Student API statuses apply.
