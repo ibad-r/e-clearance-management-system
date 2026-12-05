@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as schema from "../../db/schema";
@@ -537,9 +537,9 @@ describe("employee clearance database services", { concurrent: false }, () => {
       }
 
       const countStages = async () => (await tx.select({ count: sql<number>`count(*)::integer` })
-        .from(schema.requestStages))[0]?.count;
+        .from(schema.requestStages).where(inArray(schema.requestStages.departmentId, fixture.sequentialDepartmentIds)))[0]?.count;
       const countApprovals = async () => (await tx.select({ count: sql<number>`count(*)::integer` })
-        .from(schema.requestApprovals))[0]?.count;
+        .from(schema.requestApprovals).where(inArray(schema.requestApprovals.positionId, fixture.positionIds)))[0]?.count;
       const stagesBefore = await countStages();
       const approvalsBefore = await countApprovals();
       await expect(createEmployeeCaseService(failAuditWrite(tx), fixture).createCase(fixture.identity, submission))

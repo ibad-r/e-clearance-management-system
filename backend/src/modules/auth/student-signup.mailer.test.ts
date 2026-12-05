@@ -56,7 +56,7 @@ describe("Student signup mailer", () => {
 
 // Opt-in real SMTP transport test: never contacts an institutional mail server.
 it.skipIf(process.env.ISSUE40_RUN_MAILPIT !== "1")("delivers a generated signup OTP to local Mailpit and completes against fictional fixtures", async () => {
-  const row = { email: fictionalMailpitRecipient, sapId: "000040", fullName: "Fictional Mailpit Student",
+  const row = { email: fictionalMailpitRecipient, sapId: "99045040", fullName: "Fictional Mailpit Student",
     programCode: "DEMO-SE", programName: "Fictional SE", eligible: true, ready: true,
     registrationNumber: "DEMO-REG-40", fatherName: "Fictional Parent", semester: "8" };
   const f = createSignupFixture([row]);
@@ -69,6 +69,6 @@ it.skipIf(process.env.ISSUE40_RUN_MAILPIT !== "1")("delivers a generated signup 
   const verified = await service.verify({ email: row.email, otp: delivered });
   if (!verified) throw new Error("Fictional OTP verification failed");
   const password = "Fictional-mailpit-password!";
-  expect(await service.complete({ signupProof: verified.signupProof, password, confirmPassword: password })).not.toBeNull();
-  expect(f.snapshot().accounts.get(row.email)?.sapId).toBe("000040");
+  expect(await service.complete({ signupProof: verified.signupProof, password, registrationNumber: "DEMO-REG-001", fatherName: "Fictional Parent", semester: "8", confirmPassword: password })).not.toBeNull();
+  expect(f.snapshot().accounts.get(row.email)?.sapId).toBe("99045040");
 }, 20000);

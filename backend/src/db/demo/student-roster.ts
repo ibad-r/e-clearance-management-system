@@ -7,7 +7,7 @@ const weight = z.number().int().min(0).max(100);
 const seedPolicySchema = z.strictObject({
   programs: z.array(z.strictObject({
     code: programCode, name: label, requiresLab: z.boolean(),
-    requiredDocuments: z.array(programCode).min(1).max(20),
+    requiredDocuments: z.array(programCode).max(20),
   })).min(1),
   weights: z.tuple([weight, weight, weight, weight]).default([30, 40, 20, 10]),
 });

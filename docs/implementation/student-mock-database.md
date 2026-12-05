@@ -4,7 +4,9 @@ Issue [#39](https://github.com/ibad-r/e-clearance-management-system/issues/39) a
 `uni_mock` schema inside the existing PostgreSQL 18 database. It contains the roster,
 program policy, five typed department evidence tables, and per-Student department coverage.
 OTP challenges and rate-limit counters live in `public` with application data.
-Migration `0007_student_mock_and_signup` extends the reviewed migration chain.
+Migration `0007_student_mock_and_signup` creates the mock schema. Migration
+`0008_student_coordination_no_documents` lets a program declare zero required
+Coordination Office documents.
 
 ## Prepare the demo
 
@@ -31,18 +33,16 @@ Prepare a private UTF-8 CSV with `name,sap_id,program` headers and exact program
 Optional profile columns are `registration_number,father_name,semester`. Supply them
 from the agreed source. Real signup requires all three through the auth flow.
 
-Provide a local seed policy JSON. The example uses a fictional program and document
-types. Use the agreed demo policy for each program in the approved roster.
+Use the following local seed policy JSON for the approved roster. Coordination
+stays a required last step and clears after the earlier required departments pass.
+The FYP book handover is an administrative note for this policy.
 
 ```json
 {
   "programs": [
-    {
-      "code": "DEMO-CS",
-      "name": "Fictional Computer Science",
-      "requiresLab": true,
-      "requiredDocuments": ["EXIT_FORM", "ID_RETURN_FORM"]
-    }
+    { "code": "SE", "name": "Software Engineering", "requiresLab": true, "requiredDocuments": [] },
+    { "code": "CS", "name": "Computer Science", "requiresLab": true, "requiredDocuments": [] },
+    { "code": "DS", "name": "Data Science", "requiresLab": true, "requiredDocuments": [] }
   ],
   "weights": [30, 40, 20, 10]
 }

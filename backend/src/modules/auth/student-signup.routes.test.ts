@@ -79,7 +79,7 @@ describe("Student signup mounted HTTP contract (fictional store)", () => {
   it("verifies OTP, completes signup, rejects proof replay and preserves SAP text", async () => {
     const f = setup();
     const signupProof = await obtainProof(f);
-    const input = { signupProof, password, confirmPassword: password };
+    const input = { signupProof, password, registrationNumber: "DEMO-REG-001", fatherName: "Fictional Parent", semester: "8", confirmPassword: password };
     const created = await request(f.app).post(`${base}/complete`).send(input);
     expect(created.status).toBe(201);
     expect(created.body).toEqual({ message: "Student signup completed. Sign in with your account." });
@@ -93,16 +93,16 @@ describe("Student signup mounted HTTP contract (fictional store)", () => {
   it("rejects password mismatch and does not consume a valid proof", async () => {
     const f = setup();
     const signupProof = await obtainProof(f);
-    const rejected = await request(f.app).post(`${base}/complete`).send({ signupProof, password, confirmPassword: password + "x" });
+    const rejected = await request(f.app).post(`${base}/complete`).send({ signupProof, password, registrationNumber: "DEMO-REG-001", fatherName: "Fictional Parent", semester: "8", confirmPassword: password + "x" });
     expect(rejected.status).toBe(400);
     expect(f.snapshot().accounts.size).toBe(0);
     expect(f.snapshot().challenges.get(row.email)?.consumedAt).toBeNull();
-    expect((await request(f.app).post(`${base}/complete`).send({ signupProof, password, confirmPassword: password })).status).toBe(201);
+    expect((await request(f.app).post(`${base}/complete`).send({ signupProof, password, registrationNumber: "DEMO-REG-001", fatherName: "Fictional Parent", semester: "8", confirmPassword: password })).status).toBe(201);
   });
   it("permits only one successful concurrent completion", async () => {
     const f = setup();
     const signupProof = await obtainProof(f);
-    const send = () => request(f.app).post(`${base}/complete`).send({ signupProof, password, confirmPassword: password });
+    const send = () => request(f.app).post(`${base}/complete`).send({ signupProof, password, registrationNumber: "DEMO-REG-001", fatherName: "Fictional Parent", semester: "8", confirmPassword: password });
     const responses = await Promise.all([send(), send()]);
     expect(responses.map(r => r.status).sort()).toEqual([201, 400]);
     expect(f.snapshot().accounts.size).toBe(1);
@@ -114,7 +114,7 @@ describe("Student signup mounted HTTP contract (fictional store)", () => {
     for (const [path, body] of [
       ["start", { email: row.email }],
       ["verify", { email: row.email, otp: "000123" }],
-      ["complete", { signupProof: "a".repeat(64), password, confirmPassword: password }],
+      ["complete", { signupProof: "a".repeat(64), password, registrationNumber: "DEMO-REG-001", fatherName: "Fictional Parent", semester: "8", confirmPassword: password }],
     ] as const) {
       const response = await request(app).post(`${base}/${path}`).send(body);
       expect(response.status).toBe(503);
@@ -125,7 +125,7 @@ describe("Student signup mounted HTTP contract (fictional store)", () => {
     const f = setup();
     const signupProof = await obtainProof(f);
     f.failNextConsumption(true);
-    const result = await request(f.app).post(`${base}/complete`).send({ signupProof, password, confirmPassword: password });
+    const result = await request(f.app).post(`${base}/complete`).send({ signupProof, password, registrationNumber: "DEMO-REG-001", fatherName: "Fictional Parent", semester: "8", confirmPassword: password });
     expect(result.status).toBe(503);
     expect(result.body.error.code).toBe("SIGNUP_UNAVAILABLE");
     expect(JSON.stringify(result.body)).not.toContain("Fictional persistence failure");

@@ -9,12 +9,15 @@ import { authenticateUser } from "./auth.service";
 import { signAccessToken } from "./auth.tokens";
 
 import { createStudentSignupRouter } from "./student-signup.routes";
+import { configureStudentSignup } from "./student-signup.wiring";
+import { createPostgresStudentSignupStore } from "../../db/student-signup-store";
+import { db } from "../../db";
 
 export const authRouter = Router();
 
-// Issue #40: enable real signup only after approved Issue #39 adapters are wired.
-// Never attach the fictional in-memory test fixture to the running application.
-authRouter.use("/student/signup", createStudentSignupRouter());
+// Issue #45: use only the real store; signup remains disabled without explicit mail configuration.
+const signupService = configureStudentSignup(createPostgresStudentSignupStore(db));
+authRouter.use("/student/signup", createStudentSignupRouter(signupService));
 
 function sendUnauthorized(
   res: Response,

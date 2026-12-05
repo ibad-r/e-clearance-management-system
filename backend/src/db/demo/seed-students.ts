@@ -32,7 +32,7 @@ export async function writeMockEvidence(tx: StudentMockTransaction, sapId: strin
   await tx.insert(s.mockFeeChallans).values(evidence.challans);
   await tx.insert(s.mockServiceHolds).values(evidence.holds);
   if (evidence.labItems.length) await tx.insert(s.mockLabIssues).values(evidence.labItems);
-  await tx.insert(s.mockCoordinationDocs).values(evidence.documents);
+  if (evidence.documents.length) await tx.insert(s.mockCoordinationDocs).values(evidence.documents);
 }
 
 async function seedStudent(tx: StudentMockTransaction, record: RosterInsert, evidence?: MockEvidence) {

@@ -15,7 +15,7 @@ export const mockPrograms = uniMock.table("programs", {
   requiredDocuments: text("required_documents").array().notNull(),
 }, (t) => [
   check("mock_programs_fields_check", sql`${t.code} ~ '^[A-Z0-9_-]+$' and ${nonblank(t.name)}
-    and cardinality(${t.requiredDocuments}) > 0 and array_position(${t.requiredDocuments}, null) is null`),
+    and array_position(${t.requiredDocuments}, null) is null`),
 ]);
 
 export const mockStudents = uniMock.table("students", {

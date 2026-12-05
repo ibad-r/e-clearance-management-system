@@ -17,7 +17,7 @@ describe("Complete clearance migration fresh install and prefix upgrades", { con
 
   it("preserves the complete journal and snapshot ancestry", async () => {
     const journal = JSON.parse(await readFile(join(testMigrationsFolder, "meta/_journal.json"), "utf8"));
-    expect(journal.entries).toHaveLength(8);
+    expect(journal.entries).toHaveLength(9);
     let previousId = "00000000-0000-0000-0000-000000000000";
     for (const entry of journal.entries) {
       const snapshot = JSON.parse(await readFile(join(testMigrationsFolder, "meta", String(entry.idx).padStart(4, "0") + "_snapshot.json"), "utf8"));
@@ -26,7 +26,7 @@ describe("Complete clearance migration fresh install and prefix upgrades", { con
     }
   });
 
-  it.each([0, 1, 2, 3, 4, 5, 6, 7])("installs from prefix length %s without replacing legacy data and safely reruns", async (prefix) => {
+  it.each([0, 1, 2, 3, 4, 5, 6, 7, 8])("installs from prefix length %s without replacing legacy data and safely reruns", async (prefix) => {
     const client = connection.client;
     const namespace = "clearance_upgrade_" + randomUUID().replaceAll("-", "");
     const mockNamespace = namespace + "_mock";
