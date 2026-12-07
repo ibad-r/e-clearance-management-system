@@ -86,6 +86,14 @@ async function readSequentialData(provider: MockDataProvider, sapId: string, tx:
   return { data: data as MockStudentData, inputs };
 }
 
+function canRecoverUncheckedDepartment(row: typeof studentRequestDepartments.$inferSelect): boolean {
+  const snapshot = row.verificationSnapshot;
+  if (row.status !== "PENDING" || row.studentVisibleRemarks !== null || snapshot?.workflow !== undefined) return false;
+  if (!snapshot) return row.applicability === "UNDETERMINED";
+  return row.applicability === "REQUIRED" && snapshot.reason === "RULE_UNAVAILABLE"
+    && snapshot.outcome === "INCOMPLETE" && snapshot.rule === null && snapshot.attempt === 1;
+}
+
 async function auditDepartment(tx: Writer, requestId: string, dep: { id: string; departmentCode: string },
   previousStatus: string | null, newStatus: SequentialStatus, attempt: number, now: Date, evidence: ReturnType<typeof departmentEvidence>) {
   await tx.insert(schema.auditLogs).values({ actorUserId: null, requestId: null, action: "STUDENT_DEPARTMENT_VERIFIED",
@@ -209,12 +217,16 @@ export function createStudentService(database: StudentDatabase, options: Student
             if (rows.length !== 5 || new Set(rows.map((dep) => dep.departmentCode)).size !== 5) {
               throw new StudentApiError(503, "STUDENT_CONFIGURATION_INVALID", "Student clearance configuration needs administrator attention");
             }
-            if (rows.some((dep) => dep.verificationSnapshot?.workflow !== SEQUENTIAL_WORKFLOW)) {
+            const recovering = rows.some((dep) => dep.verificationSnapshot?.workflow !== SEQUENTIAL_WORKFLOW);
+            if (recovering && !rows.every(canRecoverUncheckedDepartment)) {
               throw new StudentApiError(409, "RECHECK_NOT_SUPPORTED", "This request does not support recheck");
             }
             const fresh = await readSequentialData(provider, profile.sapId, tx);
-            // Keep each department's REQUIRED / NOT_REQUIRED decision made at submission.
-            const inputs = fresh.inputs.map((item) => ({ ...item,
+            if (recovering && !rows.every((row) => fresh.data.coverage?.some((item) => item.departmentCode === row.departmentCode))) {
+              throw new StudentApiError(409, "RECHECK_NOT_SUPPORTED", "This request does not support recheck");
+            }
+            // An unchecked fallback request gets its first authoritative applicability from the roster.
+            const inputs = recovering ? fresh.inputs : fresh.inputs.map((item) => ({ ...item,
               required: rows.find((dep) => dep.departmentCode === item.departmentCode)?.applicability === "REQUIRED" }));
             const result = evaluateSequential(inputs);
             const now = new Date(Math.max(Date.now(), row.submittedAt.getTime()));
@@ -226,11 +238,14 @@ export function createStudentService(database: StudentDatabase, options: Student
               if (current === status && (dep.studentVisibleRemarks ?? null) === remarks
                 && dep.verificationSnapshot?.evidenceVersion === evidence.evidenceVersion
                 && dep.verificationSnapshot?.evidenceUpdatedAt === evidence.evidenceUpdatedAt) continue;
+              const applicability = inputs.find((item) => item.departmentCode === dep.departmentCode)!.required
+                ? "REQUIRED" : "NOT_REQUIRED";
               await tx.update(studentRequestDepartments).set({ status: savedStatus(status), studentVisibleRemarks: remarks, updatedAt: now,
+                ...(recovering ? { applicability, applicabilitySource: SEQUENTIAL_WORKFLOW } : {}),
                 verificationSnapshot: sequentialSnapshot(status, now, dep.verificationSnapshot, evidence) })
                 .where(eq(studentRequestDepartments.id, dep.id));
               const attemptNumber = Number(dep.verificationSnapshot?.attempt ?? 0) + 1;
-              await auditDepartment(tx, row.id, dep, current ?? null, status, attemptNumber, now, evidence);
+              await auditDepartment(tx, row.id, dep, current ?? dep.status, status, attemptNumber, now, evidence);
             }
             const [saved] = await tx.update(studentRequests)
               .set({ updatedAt: now, status: result.complete ? "COMPLETED" : "IN_PROGRESS", closedAt: result.complete ? now : null })

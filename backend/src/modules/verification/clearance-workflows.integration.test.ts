@@ -25,7 +25,8 @@ describe("Configured mounted HTTP workflows with real shared authentication", { 
   const sapIds = ["FICTIONAL-" + randomUUID(), "FICTIONAL-" + randomUUID()];
   const studentInput = { registrationNumber: "FICTIONAL-001", fatherName: "Fictional Parent", program: "Fictional Program", semester: "8", reason: "degree completed" };
   const employeeInput = { lastWorkingDate: "2026-12-31", reasonForLeaving: "Fictional resignation" };
-  const original = { database: process.env.DATABASE_URL, config: process.env.CLEARANCE_CONFIG_PATH, secret: process.env.JWT_SECRET, sequential: process.env.EMPLOYEE_SEQUENTIAL_CONFIG_PATH };
+  const original = { database: process.env.DATABASE_URL, config: process.env.CLEARANCE_CONFIG_PATH, secret: process.env.JWT_SECRET, sequential: process.env.EMPLOYEE_SEQUENTIAL_CONFIG_PATH,
+    studentMock: process.env.STUDENT_MOCK_CLEARANCE_ENABLED };
   let directory: string;
   let connection: TestDatabaseConnection;
   let database: NodePgDatabase<typeof s>;
@@ -80,6 +81,7 @@ describe("Configured mounted HTTP workflows with real shared authentication", { 
     process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
     process.env.CLEARANCE_CONFIG_PATH = configPath;
     process.env.JWT_SECRET = randomBytes(32).toString("base64url");
+    process.env.STUDENT_MOCK_CLEARANCE_ENABLED = "false";
     vi.resetModules();
     app = (await import("../../app.js")).app;
     appPool = (await import("../../db/index.js")).pool;
@@ -133,7 +135,8 @@ describe("Configured mounted HTTP workflows with real shared authentication", { 
       }
     } finally {
       await appPool?.end(); await connection?.close();
-      for (const [name, value] of Object.entries({ DATABASE_URL: original.database, CLEARANCE_CONFIG_PATH: original.config, JWT_SECRET: original.secret, EMPLOYEE_SEQUENTIAL_CONFIG_PATH: original.sequential })) {
+      for (const [name, value] of Object.entries({ DATABASE_URL: original.database, CLEARANCE_CONFIG_PATH: original.config,
+        JWT_SECRET: original.secret, EMPLOYEE_SEQUENTIAL_CONFIG_PATH: original.sequential, STUDENT_MOCK_CLEARANCE_ENABLED: original.studentMock })) {
         if (value === undefined) delete process.env[name]; else process.env[name] = value;
       }
       if (directory) {

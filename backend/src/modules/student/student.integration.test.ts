@@ -509,9 +509,11 @@ describe("Mounted Student API with real JWT and PostgreSQL", { concurrent: false
   const employeeId = randomUUID();
   const previousDatabase = process.env.DATABASE_URL;
   const previousSecret = process.env.JWT_SECRET;
+  const previousStudentMock = process.env.STUDENT_MOCK_CLEARANCE_ENABLED;
   beforeAll(async () => {
     process.env.DATABASE_URL = validateTestDatabaseUrl(process.env.TEST_DATABASE_URL);
     process.env.JWT_SECRET = randomUUID() + randomUUID();
+    process.env.STUDENT_MOCK_CLEARANCE_ENABLED = "false";
     connection = await connectTestDatabase();
     database = drizzle({ client: connection.client, schema });
     f = await database.transaction((tx) => fixture(tx));
@@ -547,6 +549,8 @@ describe("Mounted Student API with real JWT and PostgreSQL", { concurrent: false
       if (appLoaded) await (await import("../../db/index.js")).pool.end();
       if (previousDatabase === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = previousDatabase;
       if (previousSecret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = previousSecret;
+      if (previousStudentMock === undefined) delete process.env.STUDENT_MOCK_CLEARANCE_ENABLED;
+      else process.env.STUDENT_MOCK_CLEARANCE_ENABLED = previousStudentMock;
     }
   });
   it("protects every mounted Student operation from missing, invalid and Employee JWTs", async () => {

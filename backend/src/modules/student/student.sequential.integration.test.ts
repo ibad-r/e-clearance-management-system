@@ -249,7 +249,31 @@ describe("Sequential Student clearance with PostgreSQL", { concurrent: false }, 
     });
   });
 
-  it("does not recheck an older non-sequential request", async () => {
+  it("recovers an unchecked fallback request in place from ready PostgreSQL evidence", async () => {
+    await withFixture(async (tx) => {
+      await seedFixedStudents(tx, "fictional-test-password");
+      const [profile] = await tx.select().from(schema.studentProfiles).where(eq(schema.studentProfiles.sapId, "99039011"));
+      if (!profile) throw new Error("Missing fictional profile");
+      const identity = { userId: profile.userId, role: "STUDENT" };
+      const legacy = await createStudentService(tx).createRequest(identity, { registrationNumber: profile.registrationNumber,
+        fatherName: profile.fatherName, program: profile.program, semester: profile.semester, reason: "degree completed" });
+      expect(legacy.departments.find((item) => item.departmentCode === "LABORATORY")?.applicability).toBe("UNDETERMINED");
+      const sequential = createStudentService(tx, { sequentialDataProvider: (sapId, activeTx) => readStudentMockData(activeTx, sapId) });
+      const fixed = await sequential.recheckRequest(identity, legacy.id);
+      expect(fixed.requestReference).toBe(legacy.requestReference);
+      expect(fixed.departments.find((item) => item.departmentCode === "LABORATORY")?.applicability).toBe("REQUIRED");
+      expect(byCode(fixed.departments)).toEqual({ LIBRARY: "CLEARED", FEE_DUES: "ACTION_REQUIRED", STUDENT_SERVICE: "WAITING",
+        LABORATORY: "WAITING", COORDINATION_OFFICE: "WAITING" });
+      const rows = await tx.select().from(schema.studentRequestDepartments).where(eq(schema.studentRequestDepartments.requestId, legacy.id));
+      expect(rows.find((row) => row.departmentCode === "FEE_DUES")?.verificationSnapshot?.attempts).toMatchObject([
+        { reason: "RULE_UNAVAILABLE" }, { sequentialStatus: "ACTION_REQUIRED" },
+      ]);
+      await resolveStudentMockIssue(tx, profile.sapId, "pay-fee", "FEE-01");
+      expect((await sequential.recheckRequest(identity, legacy.id)).status).toBe("COMPLETED");
+    });
+  });
+
+  it("does not adopt an older request without persisted department coverage", async () => {
     await withFixture(async (tx, f) => {
       const legacy = await createStudentService(tx).createRequest(f.identities[0]!, submission);
       const sequential = createStudentService(tx, { sequentialDataProvider: () => clear });
