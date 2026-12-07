@@ -2,7 +2,10 @@ import { StudentApiError } from "./student.errors";
 import type { DepartmentCode } from "./student.types";
 import type { SequentialInput } from "./student.sequential";
 
+import type { StudentMockTransaction } from "../../db/student-mock";
+
 export interface MockStudentData {
+  coverage?: { departmentCode: DepartmentCode; version: number; updatedAt: Date }[];
   library: { pendingReturn: boolean; unpaidFineAmount: number } | null;
   feeDues: { outstandingAmount: number } | null;
   studentService: { openHold: boolean } | null;
@@ -11,7 +14,13 @@ export interface MockStudentData {
 }
 
 // undefined = no dataset found for this SAP ID
-export type MockDataProvider = (sapId: string) => MockStudentData | undefined;
+export type MockDataProvider = (sapId: string, tx: StudentMockTransaction) =>
+  MockStudentData | undefined | Promise<MockStudentData | undefined>;
+
+export function departmentEvidence(data: MockStudentData, code: DepartmentCode) {
+  const row = data.coverage?.find(item => item.departmentCode === code);
+  return row ? { evidenceVersion: row.version, evidenceUpdatedAt: row.updatedAt.toISOString() } : {};
+}
 
 function unavailable(): StudentApiError {
   return new StudentApiError(503, "STUDENT_DATA_UNAVAILABLE", "Clearance data is not ready. Please try again later");

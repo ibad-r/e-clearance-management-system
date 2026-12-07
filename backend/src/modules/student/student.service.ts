@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, count, desc, eq, ne } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import type { StudentMockTransaction } from "../../db/student-mock";
 import * as schema from "../../db/schema";
 import { parseStudentIdentity } from "./student.auth";
 import { StudentApiError } from "./student.errors";
@@ -14,11 +15,11 @@ import type { StudentDepartment, StudentIdentity, StudentProfile, StudentRequest
 import type { VisibleReasons } from "../verification/verification.policy";
 import { visibleText } from "../verification/verification.policy";
 import { evaluateSequential, SEQUENTIAL_WORKFLOW, type SequentialStatus } from "./student.sequential";
-import { buildSequentialInputs, studentSafeReason, type MockDataProvider, type MockStudentData } from "./student.sequential.data";
+import { buildSequentialInputs, departmentEvidence, studentSafeReason, type MockDataProvider, type MockStudentData } from "./student.sequential.data";
 
 export type StudentDatabase = Pick<NodePgDatabase<typeof schema>, "select" | "insert" | "update" | "transaction">;
 type Executor = Pick<StudentDatabase, "select" | "insert">;
-type Writer = Pick<StudentDatabase, "select" | "insert" | "update">;
+type Writer = StudentMockTransaction;
 type RequestRow = typeof schema.studentRequests.$inferSelect;
 const { users, studentProfiles, studentRequests, studentRequestDepartments, studentDepartmentCodeEnum } = schema;
 const readOnly = { isolationLevel: "repeatable read", accessMode: "read only" } as const;
@@ -73,23 +74,31 @@ function databaseFailure(error: unknown): { code?: unknown; constraint?: unknown
 type SavedStatus = "PENDING" | "CLEARED" | "ACTION_REQUIRED" | "NOT_REQUIRED";
 const savedStatus = (status: SequentialStatus): SavedStatus => (status === "WAITING" ? "PENDING" : status);
 
-function sequentialSnapshot(status: SequentialStatus, now: Date, previous?: Record<string, unknown> | null): Record<string, unknown> {
+function sequentialSnapshot(status: SequentialStatus, now: Date, previous?: Record<string, unknown> | null, evidence: ReturnType<typeof departmentEvidence> = {}): Record<string, unknown> {
   const attempts = Array.isArray(previous?.attempts) ? (previous!.attempts as unknown[]) : [];
-  const entry = { checkedAt: now.toISOString(), sequentialStatus: status, attempt: attempts.length + 1 };
+  const entry = { checkedAt: now.toISOString(), sequentialStatus: status, attempt: attempts.length + 1, ...evidence };
   return { workflow: SEQUENTIAL_WORKFLOW, ...entry, attempts: [...attempts, entry] };
 }
 
-async function readSequentialData(provider: MockDataProvider, sapId: string) {
-  const data = await provider(sapId);
+async function readSequentialData(provider: MockDataProvider, sapId: string, tx: Writer) {
+  const data = await provider(sapId, tx);
   const inputs = buildSequentialInputs(data); // throws a safe 503 if anything is missing
   return { data: data as MockStudentData, inputs };
 }
 
+function canRecoverUncheckedDepartment(row: typeof studentRequestDepartments.$inferSelect): boolean {
+  const snapshot = row.verificationSnapshot;
+  if (row.status !== "PENDING" || row.studentVisibleRemarks !== null || snapshot?.workflow !== undefined) return false;
+  if (!snapshot) return row.applicability === "UNDETERMINED";
+  return row.applicability === "REQUIRED" && snapshot.reason === "RULE_UNAVAILABLE"
+    && snapshot.outcome === "INCOMPLETE" && snapshot.rule === null && snapshot.attempt === 1;
+}
+
 async function auditDepartment(tx: Writer, requestId: string, dep: { id: string; departmentCode: string },
-  previousStatus: string | null, newStatus: SequentialStatus, attempt: number, now: Date) {
+  previousStatus: string | null, newStatus: SequentialStatus, attempt: number, now: Date, evidence: ReturnType<typeof departmentEvidence>) {
   await tx.insert(schema.auditLogs).values({ actorUserId: null, requestId: null, action: "STUDENT_DEPARTMENT_VERIFIED",
     entityType: "STUDENT_REQUEST_DEPARTMENT", entityId: dep.id, createdAt: now,
-    details: { studentRequestId: requestId, departmentCode: dep.departmentCode, source: SEQUENTIAL_WORKFLOW, previousStatus, newStatus, attempt } });
+    details: { studentRequestId: requestId, departmentCode: dep.departmentCode, source: SEQUENTIAL_WORKFLOW, previousStatus, newStatus, attempt, ...evidence } });
 }
 
 async function auditCompleted(tx: Writer, requestId: string, now: Date) {
@@ -114,7 +123,7 @@ export function createStudentService(database: StudentDatabase, options: Student
   async function createSequential(tx: Writer, profile: StudentProfile & { profileId: string },
     input: StudentSubmission, provider: MockDataProvider): Promise<StudentRequest> {
     // Read and validate everything BEFORE writing, so bad data creates nothing.
-    const { data, inputs } = await readSequentialData(provider, profile.sapId);
+    const { data, inputs } = await readSequentialData(provider, profile.sapId, tx);
     const result = evaluateSequential(inputs);
     const reference = generateReference();
     if (typeof reference !== "string" || reference.trim().length === 0) throw new Error("Reference generator failed");
@@ -130,9 +139,9 @@ export function createStudentService(database: StudentDatabase, options: Student
         applicability: item.required ? ("REQUIRED" as const) : ("NOT_REQUIRED" as const),
         applicabilitySource: SEQUENTIAL_WORKFLOW, status: savedStatus(status),
         studentVisibleRemarks: status === "ACTION_REQUIRED" ? studentSafeReason(item.departmentCode, data) : null,
-        verificationSnapshot: sequentialSnapshot(status, now), createdAt: now, updatedAt: now };
+        verificationSnapshot: sequentialSnapshot(status, now, null, departmentEvidence(data, item.departmentCode)), createdAt: now, updatedAt: now };
     })).returning();
-    for (const dep of saved) await auditDepartment(tx, created.id, dep, null, result.statuses[dep.departmentCode], 1, now);
+    for (const dep of saved) await auditDepartment(tx, created.id, dep, null, result.statuses[dep.departmentCode], 1, now, departmentEvidence(data, dep.departmentCode));
     if (result.complete) await auditCompleted(tx, created.id, now);
     return requestDetail(tx, created);
   }
@@ -208,12 +217,16 @@ export function createStudentService(database: StudentDatabase, options: Student
             if (rows.length !== 5 || new Set(rows.map((dep) => dep.departmentCode)).size !== 5) {
               throw new StudentApiError(503, "STUDENT_CONFIGURATION_INVALID", "Student clearance configuration needs administrator attention");
             }
-            if (rows.some((dep) => dep.verificationSnapshot?.workflow !== SEQUENTIAL_WORKFLOW)) {
+            const recovering = rows.some((dep) => dep.verificationSnapshot?.workflow !== SEQUENTIAL_WORKFLOW);
+            if (recovering && !rows.every(canRecoverUncheckedDepartment)) {
               throw new StudentApiError(409, "RECHECK_NOT_SUPPORTED", "This request does not support recheck");
             }
-            const fresh = await readSequentialData(provider, profile.sapId);
-            // Keep each department's REQUIRED / NOT_REQUIRED decision made at submission.
-            const inputs = fresh.inputs.map((item) => ({ ...item,
+            const fresh = await readSequentialData(provider, profile.sapId, tx);
+            if (recovering && !rows.every((row) => fresh.data.coverage?.some((item) => item.departmentCode === row.departmentCode))) {
+              throw new StudentApiError(409, "RECHECK_NOT_SUPPORTED", "This request does not support recheck");
+            }
+            // An unchecked fallback request gets its first authoritative applicability from the roster.
+            const inputs = recovering ? fresh.inputs : fresh.inputs.map((item) => ({ ...item,
               required: rows.find((dep) => dep.departmentCode === item.departmentCode)?.applicability === "REQUIRED" }));
             const result = evaluateSequential(inputs);
             const now = new Date(Math.max(Date.now(), row.submittedAt.getTime()));
@@ -221,12 +234,18 @@ export function createStudentService(database: StudentDatabase, options: Student
               const status = result.statuses[dep.departmentCode];
               const remarks = status === "ACTION_REQUIRED" ? studentSafeReason(dep.departmentCode, fresh.data) : null;
               const current = dep.verificationSnapshot?.sequentialStatus as SequentialStatus | undefined;
-              if (current === status && (dep.studentVisibleRemarks ?? null) === remarks) continue; // unchanged
+              const evidence = departmentEvidence(fresh.data, dep.departmentCode);
+              if (current === status && (dep.studentVisibleRemarks ?? null) === remarks
+                && dep.verificationSnapshot?.evidenceVersion === evidence.evidenceVersion
+                && dep.verificationSnapshot?.evidenceUpdatedAt === evidence.evidenceUpdatedAt) continue;
+              const applicability = inputs.find((item) => item.departmentCode === dep.departmentCode)!.required
+                ? "REQUIRED" : "NOT_REQUIRED";
               await tx.update(studentRequestDepartments).set({ status: savedStatus(status), studentVisibleRemarks: remarks, updatedAt: now,
-                verificationSnapshot: sequentialSnapshot(status, now, dep.verificationSnapshot) })
+                ...(recovering ? { applicability, applicabilitySource: SEQUENTIAL_WORKFLOW } : {}),
+                verificationSnapshot: sequentialSnapshot(status, now, dep.verificationSnapshot, evidence) })
                 .where(eq(studentRequestDepartments.id, dep.id));
               const attemptNumber = Number(dep.verificationSnapshot?.attempt ?? 0) + 1;
-              await auditDepartment(tx, row.id, dep, current ?? null, status, attemptNumber, now);
+              await auditDepartment(tx, row.id, dep, current ?? dep.status, status, attemptNumber, now, evidence);
             }
             const [saved] = await tx.update(studentRequests)
               .set({ updatedAt: now, status: result.complete ? "COMPLETED" : "IN_PROGRESS", closedAt: result.complete ? now : null })

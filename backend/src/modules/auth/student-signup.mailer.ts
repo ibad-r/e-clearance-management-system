@@ -5,7 +5,7 @@ import { signupPolicy } from "./student-signup.contracts";
 import { signupEmailSchema, signupOtpSchema } from "./student-signup.schemas";
 
 type Environment = Record<string, string | undefined>;
-export const fictionalMailpitRecipient = "demo-issue40@students.riphah.edu.pk";
+export const fictionalMailpitRecipient = "99045040@students.riphah.edu.pk";
 type MailConfig =
   | { mode: "mailpit"; from: string; recipient: string }
   | { mode: "smtp-test"; from: string; recipient: string; host: string;

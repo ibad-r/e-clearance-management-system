@@ -20,6 +20,7 @@ const reviewed = [
   { tag: "0005_verification_attempts_and_safe_reasons", when: 1795614200357, hash: "917bb201b1bacd179f5f7713acb24035039dca60036448365e2103951b11366b" },
   { tag: "0006_questionnaire_shape_and_legacy_cancellation", when: 1795614325469, hash: "b2b7ef20d28d315bfa5099737e187b4538ec17bc7ce4543ecfe7b79b6f464edd" },
   { tag: "0007_student_mock_and_signup", when: 1796119937845, hash: "47ef7ed0252323eeeea06bea8e38a40feca9e354dd9e4be957e6388a3ee006ca" },
+  { tag: "0008_student_coordination_no_documents", when: 1796446935900, hash: "39c6a0e54ee1cfc55eec2bc5da3620d6d4df45f0057c42ad71bd1d85a6d4b1f3" },
 ] as const;
 
 export function reviewedDemoMigrations() {
