@@ -18,9 +18,5 @@ export const listCasesQuerySchema = z.strictObject({
   status: z.enum(clearanceRequestStatusEnum.enumValues).optional(),
 });
 
-export const resolutionSubmissionSchema = z.strictObject({
-  submissionId: z.uuid(),
-  explanation: z.string().trim().min(3).max(1000),
-  evidenceReference: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
-});
-export type ResolutionSubmission = z.infer<typeof resolutionSubmissionSchema>;
+export const recheckClearanceSchema = z.strictObject({ departmentId: z.uuid() });
+export type RecheckClearanceInput = z.infer<typeof recheckClearanceSchema>;

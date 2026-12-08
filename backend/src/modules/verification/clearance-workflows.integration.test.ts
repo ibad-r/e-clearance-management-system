@@ -6,7 +6,7 @@ import type { Express } from "express";
 import argon2 from "argon2";
 import request from "supertest";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as s from "../../db/schema";
 import { connectTestDatabase, type TestDatabaseConnection } from "../../db/test-database";
@@ -72,10 +72,6 @@ describe("Configured mounted HTTP workflows with real shared authentication", { 
       catalogVersion: "fictional-http-catalog-v1", datasetVersion: "fictional-http-data-v1",
       catalogByCategory: { [categoryId]: departmentIds }, completeDemoEmployeeIds: employeeIds,
       visibleReasons: { [ruleIds[1]!]: { failed: "Fictional Employee obligation." } },
-      resolutionEvidence: employeeIds.flatMap(employeeId => [true, false].map(ready => ({
-        employeeId, departmentId: departmentIds[1]!, reference: ready ? "fictional_accept" : "fictional_reject",
-        datasetVersion: "fictional-http-evidence-v1", rule: { metricKey: "ready", operator: "EQ", expectedValue: true }, metrics: { ready },
-      }))),
     }));
     process.env.EMPLOYEE_SEQUENTIAL_CONFIG_PATH = sequentialPath;
     process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
@@ -169,30 +165,26 @@ describe("Configured mounted HTTP workflows with real shared authentication", { 
     expect(JSON.stringify(detail.body)).not.toMatch(/PRIVATE|verificationSnapshot|studentVisibleRemarks/);
     expect((await request(app).patch(`/api/v1/student/requests/${hold.body.data.id}/departments/LIBRARY`).set("Authorization", auth(1)).send({ status: "CLEARED" })).status).toBe(404);
   });
-  const evidence = (reference: string, submissionId = randomUUID()) => ({ submissionId, evidenceReference: reference, explanation: "Fictional resolution explanation" });
-  const resolveIssue = (issueId: string, index: number, body: ReturnType<typeof evidence>) => request(app)
-    .post(`/api/v1/employee/issues/${issueId}/resolutions`).set("Authorization", auth(index)).send(body);
+  const recheck = (caseId: string, index: number, body: object = { departmentId: departmentIds[1] }) => request(app)
+    .post(`/api/v1/employee/cases/${caseId}/recheck`).set("Authorization", auth(index)).send(body);
+  const clear = (index: number) => database.update(s.departmentDemoRecords).set({ values: { fictional_ready: true } })
+    .where(and(eq(s.departmentDemoRecords.employeeId, employeeIds[index - 2]!), eq(s.departmentDemoRecords.departmentId, departmentIds[1]!)));
 
-  it("persists ordered stages, rejects evidence, then resumes and enables certificate eligibility", async () => {
+  it("keeps an unresolved hold, then resumes and enables certificate eligibility", async () => {
     const item = await submit(2);
-    expect(item).toMatchObject({ status: "ACTION_REQUIRED", workflow: "EMPLOYEE_SEQUENTIAL_V1", certificateEligible: false, questionnaireAnswers: null, hrSelection: null });
-    expect(item.stages.map((stage: { status: string }) => stage.status)).toEqual(["CLEARED", "ACTION_REQUIRED", ...Array(12).fill("LOCKED")]);
-    expect(item.issues).toHaveLength(1);
-    const issueId = item.issues[0].id;
-    const saved = await database.select().from(s.requestStages).where(eq(s.requestStages.requestId, item.id));
-    expect(saved.filter(stage => stage.stepOrder > 2).every(stage => stage.verificationSnapshot === null && stage.lastCheckedAt === null)).toBe(true);
-    const rejectedBody = evidence("fictional_reject");
-    const rejected = await resolveIssue(issueId, 2, rejectedBody);
-    expect(rejected.status).toBe(201);
-    expect(rejected.body.data).toMatchObject({ decision: "REJECTED", case: { status: "ACTION_REQUIRED", certificateEligible: false } });
-    expect((await resolveIssue(issueId, 2, rejectedBody)).status).toBe(409);
-    expect((await resolveIssue(issueId, 3, evidence("fictional_accept"))).status).toBe(404);
-    const accepted = await resolveIssue(issueId, 2, evidence("fictional_accept"));
-    expect(accepted.status).toBe(201);
-    expect(accepted.body.data).toMatchObject({ decision: "ACCEPTED", case: { status: "COMPLETED", certificateEligible: true } });
-    expect(accepted.body.data.case.stages.map((stage: { status: string }) => stage.status)).toEqual(["CLEARED", "CLEARED", ...Array(12).fill("NOT_APPLICABLE")]);
+    expect(item.stages.map((stage: { status: string }) => stage.status)).toEqual(["CLEARED", "ACTION_REQUIRED", ...Array(12).fill("WAITING")]);
+    const paused = await recheck(item.id, 2);
+    expect(paused.status).toBe(200);
+    expect(paused.body.data).toMatchObject({ status: "ACTION_REQUIRED", certificateEligible: false });
+    expect(paused.body.data.issues).toHaveLength(1);
+    expect((await recheck(item.id, 3)).status).toBe(404);
+    await clear(2);
+    const accepted = await recheck(item.id, 2);
+    expect(accepted.status).toBe(200);
+    expect(accepted.body.data).toMatchObject({ status: "COMPLETED", certificateEligible: true });
+    expect(accepted.body.data.stages.map((stage: { status: string }) => stage.status)).toEqual(["CLEARED", "CLEARED", ...Array(12).fill("NOT_APPLICABLE")]);
     const detail = await request(app).get(`/api/v1/employee/cases/${item.id}`).set("Authorization", auth(2));
-    expect(detail.body.data).toEqual(accepted.body.data.case);
+    expect(detail.body.data).toEqual(accepted.body.data);
     expect(JSON.stringify(detail.body)).not.toMatch(/PRIVATE|hrVerifiedById|verificationSnapshot|ruleSnapshot|checkedValue/);
     const list = await request(app).get("/api/v1/employee/cases?status=COMPLETED").set("Authorization", auth(2));
     expect(list.body.data).toEqual([detail.body.data]);
@@ -202,25 +194,22 @@ describe("Configured mounted HTTP workflows with real shared authentication", { 
     expect(await database.select().from(s.auditLogs).where(eq(s.auditLogs.requestId, item.id))).toEqual(before);
   });
 
-  it("serializes concurrent evidence acceptance without duplicate effects", async () => {
+  it("serializes concurrent clearance rechecks without duplicate effects", async () => {
     const item = await submit(3);
-    const issueId = item.issues[0].id;
-    const body = evidence("fictional_accept");
-    const results = await Promise.all([resolveIssue(issueId, 3, body), resolveIssue(issueId, 3, body)]);
-    expect(results.map(result => result.status).sort()).toEqual([201, 409]);
-    expect(await database.select().from(s.issueResolutions).where(eq(s.issueResolutions.issueId, issueId))).toHaveLength(1);
+    await clear(3);
+    const results = await Promise.all([recheck(item.id, 3), recheck(item.id, 3)]);
+    expect(results.map(result => result.status).sort()).toEqual([200, 409]);
     const detail = await request(app).get(`/api/v1/employee/cases/${item.id}`).set("Authorization", auth(3));
     expect(detail.body.data).toMatchObject({ status: "COMPLETED", certificateEligible: true });
   });
 
-  it("enforces role, ownership, strict evidence input and retirement of HR routes", async () => {
+  it("enforces role, ownership, strict recheck input and retirement of HR routes", async () => {
     const item = await submit(4);
-    const issueId = item.issues[0].id;
     expect((await request(app).get(`/api/v1/employee/cases/${item.id}`).set("Authorization", auth(5))).status).toBe(404);
-    expect((await resolveIssue(issueId, 5, evidence("fictional_accept"))).status).toBe(404);
-    for (const index of [0, 6, 8, 9]) expect((await resolveIssue(issueId, index, evidence("fictional_accept"))).status).toBe(403);
-    expect((await request(app).post(`/api/v1/employee/issues/${issueId}/resolutions`).send(evidence("fictional_accept"))).status).toBe(401);
-    expect((await resolveIssue(issueId, 4, { ...evidence("fictional_accept"), accepted: true } as ReturnType<typeof evidence>)).status).toBe(422);
+    expect((await recheck(item.id, 5)).status).toBe(404);
+    for (const index of [0, 6, 8, 9]) expect((await recheck(item.id, index)).status).toBe(403);
+    expect((await request(app).post(`/api/v1/employee/cases/${item.id}/recheck`).send({ departmentId: departmentIds[1] })).status).toBe(401);
+    expect((await recheck(item.id, 4, { departmentId: departmentIds[1], accepted: true })).status).toBe(422);
     expect((await request(app).post("/api/v1/employee/cases").set("Authorization", auth(4)).send(employeeInput)).status).toBe(409);
     for (const index of [0, 2, 6, 7, 8, 9]) {
       expect((await request(app).get("/api/v1/hr/cases").set("Authorization", auth(index))).status).toBe(404);

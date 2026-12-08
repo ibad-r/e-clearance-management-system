@@ -2,7 +2,7 @@
 
 Issue #47 provides 15 fictional Faculty of Computing profiles in the guarded
 PostgreSQL 18 demo database. Seeding inserts profiles with no linked user
-accounts. All aliases, clearance records, and evidence references are synthetic.
+accounts. All aliases, clearance records, and metrics are synthetic.
 
 ## Run the local demo
 
@@ -39,8 +39,7 @@ accounts. All aliases, clearance records, and evidence references are synthetic.
 ## Flutter handoff
 
 Use the configured backend URL. The Android emulator can reach the host API
-through `http://10.0.2.2:4000` with the default API port. Keep the fixture aliases
-and evidence references out of Flutter source and let the demonstrator enter
+through `http://10.0.2.2:4000` with the default API port. Keep the fixture aliases out of Flutter source and let the demonstrator enter
 them at runtime.
 
 | Request | JSON fields | Success |
@@ -60,24 +59,43 @@ expired OTPs/proofs return `400`. Keep OTPs, proofs, and passwords out of logs.
 
 Employee login and case API contracts remain the same. Follow the
 [sequential clearance handoff](employee-issue-37-flutter-handoff.md) for the
-case and evidence screens.
+case and Recheck Clearance screens.
 
 ## Clearance scenarios
 
 | Employee suffix | Expected initial result |
 | --- | --- |
-| 01–14 | First hold at the area whose step number matches the suffix. Later stages stay locked. |
+| 01–14 | First hold at the area whose step number matches the suffix. Later stages stay WAITING. Alias 01 also has a second hold at Finance. |
 | 15 | All 14 areas settle, with steps 1–13 `CLEARED` and step 14 `NOT_APPLICABLE`. The case completes and becomes certificate-eligible. |
 
-Submit the case to `POST /api/v1/employee/cases` with `lastWorkingDate`
-(`YYYY-MM-DD`) and `reasonForLeaving`. For a paused case, use the open issue ID
-with `POST /api/v1/employee/issues/:issueId/resolutions`. Send a new UUID as
-`submissionId`, an `explanation`, and an `evidenceReference`. For suffix
-`01`, submit `demo-47-01-reject` first and verify the hold remains. Submit
-`demo-47-01-accept` with a new UUID to resolve the issue and resume. The same
-reference format applies to suffixes `02` through `14`. Certificate eligibility
-comes from the existing completed-case check. Eligibility does not create a
-certificate record.
+1. Submit the Employee case with `POST /api/v1/employee/cases`. Send
+   `lastWorkingDate` (`YYYY-MM-DD`) and `reasonForLeaving`. Record the case ID
+   and `currentDepartmentId` from the returned case.
+2. Alias 01 pauses at HDS. Finance and later areas show `WAITING`.
+   The operator can change HDS's fictional count to 2 to demonstrate an updated
+   reason, or to 0 to clear the underlying obligation:
 
-The backend owns the ordered catalog, metrics, and evidence rules. A missing
+   ```bash
+   npm run demo:employee:update -- <case-uuid> 1 0
+   ```
+
+   The command accepts a case UUID, area step (1–14), and outstanding count
+   (0–99). It requires the guarded local demo database and a versioned fictional
+   record. It updates only the current outstanding area. Repeating the same
+   value is a no-op. The command leaves the case and account intact.
+3. Tap **Recheck Clearance**. Send `POST /api/v1/employee/cases/{caseId}/recheck`
+   with the Employee bearer token and JSON `{"departmentId":"<currentDepartmentId>"}`.
+   Replace the displayed case with the HTTP 200 response's `data` object.
+   At count 2, HDS stays `ACTION_REQUIRED` with the updated count in its reason.
+   At count 0, HDS becomes `CLEARED` and Finance becomes `ACTION_REQUIRED`
+   on a freshly seeded alias 01. Later areas stay `WAITING`.
+4. Set Finance's count to 0 using step 2 and recheck with Finance's current
+   department ID to demonstrate completion and certificate eligibility.
+   On 409 `CLEARANCE_STAGE_CHANGED`, refresh the case before another recheck.
+
+Run the automated API and CLI smoke test from `backend` against a freshly seeded demo
+with an unregistered alias 01, the API on port 4000, and local Mailpit running:
+`node scripts/employee-recheck-smoke.cjs`.
+
+The backend owns the ordered catalog, metrics, and clearance rules. A missing
 record outside the explicitly absent fixture is treated as incomplete.

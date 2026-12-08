@@ -2,10 +2,25 @@ import { connectDemoDatabase, DEMO_DATABASE_NAME, DEMO_DATABASE_PORT, DEMO_DATAB
 import { inspectDemoMigrations, migrateDemoDatabase } from "./demo-migrations";
 import { seedDemoDatabase } from "./seed-demo";
 import { verifyDemoDatabase } from "./verify-demo";
-import { runEmployeeDemoData } from "./employee-demo-seed";
+import { runEmployeeDemoData, updateEmployeeDemoRecord } from "./employee-demo-seed";
 import { SafeDiagnosticError } from "../../utils/safe-error";
 
+import { z } from "zod";
+
 export async function runDemoCommand(command: string | undefined, flags: string[] = []): Promise<unknown> {
+  if (command === "employee-update") {
+    const [caseId, step, count] = flags;
+    if (flags.length !== 3 || !z.uuid().safeParse(caseId).success
+      || !/^(?:[1-9]|1[0-4])$/.test(step ?? "") || !/^(?:0|[1-9][0-9]?)$/.test(count ?? "")) {
+      throw new SafeDiagnosticError("Use demo:employee:update -- <case UUID> <step 1–14> <outstanding count 0–99>");
+    }
+    const connection = await connectDemoDatabase();
+    try {
+      return await updateEmployeeDemoRecord(connection.client, caseId!, Number(step), Number(count));
+    } finally {
+      await connection.close();
+    }
+  }
   if (!["inspect", "migrate", "seed", "verify", "employee-seed", "employee-verify"].includes(command ?? "")
     || flags.some((flag) => flag !== "--confirm-reviewed")
     || (command !== "migrate" && flags.length > 0)) {

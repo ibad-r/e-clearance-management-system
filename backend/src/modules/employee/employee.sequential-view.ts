@@ -21,6 +21,7 @@ export function publicStageStatus(status: EmployeeStage["status"], sequential: b
   if (!sequential) return status;
   if (status === "OUTSTANDING") return "ACTION_REQUIRED";
   if (status === "SKIPPED") return "NOT_APPLICABLE";
+  if (status === "LOCKED") return "WAITING";
   return status;
 }
 

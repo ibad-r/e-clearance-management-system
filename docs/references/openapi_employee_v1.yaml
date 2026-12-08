@@ -648,38 +648,36 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
       x-production-mounted: false
-  /employee/issues/{issueId}/resolutions:
+  /employee/cases/{caseId}/recheck:
     post:
       tags:
         - Employee
-      summary: Submit evidence for the current paused Employee department
-      description: Employee-owned current open issue only. Server evaluates a configured demo evidence reference; upload or client claim cannot clear a department. Rejection keeps the pause; acceptance clears and resumes. Duplicate submission UUID or stale issue returns 409. Both recorded decisions return 201.
-      operationId: post_employee_issues__issueId__resolutions
+      summary: Recheck the current outstanding Employee department
+      description: Re-evaluates the current outstanding department from the latest server-side record. A remaining issue stays ACTION_REQUIRED with a refreshed reason. Clearance resumes in order after the current area clears; later areas remain WAITING until reached. A stale department or a case without an active hold returns 409 CLEARANCE_STAGE_CHANGED.
+      operationId: post_employee_cases__caseId__recheck
       x-required-roles:
         - EMPLOYEE
       x-implementation-priority: P1
       parameters:
-        - $ref: "#/components/parameters/issueId"
+        - $ref: "#/components/parameters/caseId"
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ResolutionRequest"
+              $ref: "#/components/schemas/EmployeeRecheckRequest"
             example:
-              submissionId: 11111111-1111-4111-8111-111111111111
-              explanation: Fictional proof of resolution
-              evidenceReference: demo-proof-01
+              departmentId: 11111111-1111-4111-8111-111111111111
       responses:
-        "201":
-          description: Recorded acceptance or rejection with refreshed persisted case.
+        "200":
+          description: Refreshed persisted case, whether the hold remains or clearance advances.
           content:
             application/json:
               schema:
                 type: object
                 properties:
                   data:
-                    $ref: "#/components/schemas/ResolutionResult"
+                    $ref: "#/components/schemas/CaseDetail"
                 required:
                   - data
                 additionalProperties: false
@@ -705,75 +703,6 @@ paths:
           $ref: "#/components/responses/EmployeeConfigurationError"
       x-implementation-status: implemented
       x-production-mounted: true
-  /employee/resolutions/{resolutionId}/attachments:
-    post:
-      tags:
-        - Employee
-      summary: Upload supporting file (optional implementation step)
-      description: Unimplemented legacy design. multipart/form-data; private storage and size/MIME validation.
-      operationId: post_employee_resolutions__resolutionId__attachments
-      x-required-roles:
-        - EMPLOYEE
-      x-implementation-priority: P2
-      parameters:
-        - $ref: "#/components/parameters/resolutionId"
-      requestBody:
-        required: false
-        content:
-          multipart/form-data:
-            schema:
-              $ref: "#/components/schemas/AttachmentUpload"
-      responses:
-        "201":
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    $ref: "#/components/schemas/AttachmentResult"
-                required:
-                  - data
-                additionalProperties: false
-        "400":
-          description: Invalid request
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "401":
-          description: Not authenticated
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "403":
-          description: Not authorized
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "404":
-          description: Not found or hidden by access policy
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "409":
-          description: Invalid state transition or duplicate active request
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "422":
-          description: Semantic validation failed
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-      x-implementation-status: legacy-planned-unimplemented
-      x-production-mounted: false
   /notifications:
     get:
       tags:
@@ -2946,7 +2875,7 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
     EmployeeConflict:
-      description: Existing nonterminal case, request-code conflict or concurrent case creation conflict
+      description: Existing nonterminal case, request-code conflict, concurrent case creation conflict, or CLEARANCE_STAGE_CHANGED on recheck
       content:
         application/json:
           schema:
@@ -2991,13 +2920,6 @@ components:
         format: uuid
     issueId:
       name: issueId
-      in: path
-      required: true
-      schema:
-        type: string
-        format: uuid
-    resolutionId:
-      name: resolutionId
       in: path
       required: true
       schema:
@@ -3686,34 +3608,16 @@ components:
           maxLength: 1000
           nullable: true
       additionalProperties: false
-    ResolutionRequest:
+    EmployeeRecheckRequest:
       type: object
       additionalProperties: false
       required:
-        - submissionId
-        - explanation
-        - evidenceReference
+        - departmentId
       properties:
-        submissionId:
+        departmentId:
           type: string
           format: uuid
-        explanation:
-          type: string
-          minLength: 3
-          maxLength: 1000
-        evidenceReference:
-          type: string
-          minLength: 8
-          maxLength: 128
-          pattern: ^[A-Za-z0-9_-]{8,128}$
-    AttachmentUpload:
-      type: object
-      properties:
-        file:
-          type: string
-          format: binary
-      required:
-        - file
+          description: Latest case currentDepartmentId.
     RecheckRequest:
       type: object
       properties:
@@ -3870,7 +3774,8 @@ components:
             - SKIPPED
             - ACTION_REQUIRED
             - NOT_APPLICABLE
-          description: For sequential cases OUTSTANDING maps to ACTION_REQUIRED and SKIPPED maps to NOT_APPLICABLE. Historical stages retain their original enum values.
+            - WAITING
+          description: For sequential cases LOCKED maps to WAITING. OUTSTANDING maps to ACTION_REQUIRED and SKIPPED maps to NOT_APPLICABLE. Historical stages retain their original enum values.
         outstandingNote:
           type: string
           nullable: true
@@ -3946,7 +3851,7 @@ components:
       additionalProperties: false
     EmployeeCaseProgress:
       type: object
-      description: Persisted stage counts. In sequential cases outstandingStages counts ACTION_REQUIRED and skippedStages counts NOT_APPLICABLE. Locked later departments are included only in totalStages.
+      description: Persisted stage counts. In sequential cases outstandingStages counts ACTION_REQUIRED and skippedStages counts NOT_APPLICABLE. Waiting later departments are included only in totalStages.
       properties:
         totalStages:
           type: integer
@@ -4258,36 +4163,6 @@ components:
           - employeeNumber
           - fullName
         additionalProperties: false
-    ResolutionResult:
-      type: object
-      additionalProperties: false
-      required:
-        - resolutionId
-        - decision
-        - case
-      properties:
-        resolutionId:
-          type: string
-          format: uuid
-        decision:
-          type: string
-          enum:
-            - ACCEPTED
-            - REJECTED
-        case:
-          $ref: "#/components/schemas/CaseDetail"
-    AttachmentResult:
-      type: object
-      properties:
-        id: *a1
-        originalName:
-          type: string
-        sizeBytes:
-          type: integer
-      required:
-        - id
-        - originalName
-      additionalProperties: false
     NotificationItem:
       type: object
       properties:
@@ -4412,10 +4287,6 @@ components:
           type: string
           format: date-time
           nullable: true
-        resolutions:
-          type: array
-          items:
-            $ref: "#/components/schemas/ResolutionResult"
       required:
         - id
         - requestStageId

@@ -4,7 +4,7 @@ import { ZodError } from "zod";
 import { parsePrincipal } from "./employee.auth";
 import type { VerifiedIdentityResolver } from "./employee.auth";
 import { EmployeeApiError } from "./employee.errors";
-import { caseIdSchema, createCaseSchema, listCasesQuerySchema, resolutionSubmissionSchema } from "./employee.schemas";
+import { caseIdSchema, createCaseSchema, listCasesQuerySchema, recheckClearanceSchema } from "./employee.schemas";
 import type { EmployeeCase, EmployeeCaseService, EmployeeProfile } from "./employee.types";
 
 function profileResponse(profile: EmployeeProfile): EmployeeProfile {
@@ -158,12 +158,12 @@ export function createEmployeeRouter(
     res.json({ data: caseResponse(item) });
   });
 
-  router.post("/issues/:issueId/resolutions", async (req, res) => {
+  router.post("/cases/:caseId/recheck", async (req, res) => {
     const identity = identityFor(req, res);
-    const issueId = caseIdSchema.parse(req.params.issueId);
-    const input = resolutionSubmissionSchema.parse(req.body);
-    const result = await service.submitResolution(identity, issueId, input);
-    res.status(201).json({ data: { resolutionId: result.resolutionId, decision: result.decision, case: caseResponse(result.case) } });
+    const caseId = caseIdSchema.parse(req.params.caseId);
+    const input = recheckClearanceSchema.parse(req.body);
+    const result = await service.recheckClearance(identity, caseId, input);
+    res.json({ data: caseResponse(result) });
   });
 
   router.use(employeeErrorHandler);

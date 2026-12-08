@@ -12,7 +12,7 @@ const serial = (number: number) => String(number).padStart(2, "0");
 const id = (group: number, number: number) =>
   `d4700000-0000-4000-8000-${String(group * 1000 + number).padStart(12, "0")}`;
 const datasetVersion = "fictional-employee-47-v1";
-const metricKey = "demo_outstanding_items";
+export const employeeDemoMetricKey = "demo_outstanding_items";
 const category = {
   id: id(1, 1), code: "DEMO_FC_EMPLOYEE_47", name: "Fictional Faculty of Computing Employees", isActive: true,
 };
@@ -23,8 +23,8 @@ const departments = areaNames.map((name, index) => ({
   id: id(3, index + 1), code: `DEMO_FC_AREA_${serial(index + 1)}`, name, isActive: true,
 }));
 const rules = departments.map((_, index) => ({
-  id: id(4, index + 1), code: `DEMO_FC_CLEAR_${serial(index + 1)}`, metricKey,
-  operator: "EQ" as const, expectedValue: 0, failMessage: "Fictional outstanding items require evidence.", isActive: true,
+  id: id(4, index + 1), code: `DEMO_FC_CLEAR_${serial(index + 1)}`, metricKey: employeeDemoMetricKey,
+  operator: "EQ" as const, expectedValue: 0, failMessage: "Fictional outstanding department items.", isActive: true,
 }));
 const mappings = departments.map((department, index) => ({
   id: id(5, index + 1), templateId: template.id, departmentId: department.id,
@@ -50,7 +50,7 @@ const pairs = roster.flatMap(({ profile }, employeeIndex) => departments.map((de
     ...base,
     record: {
       ...base, id: id(7, employeeIndex * departments.length + areaIndex + 1),
-      values: { [metricKey]: employeeIndex === areaIndex ? 1 : 0 },
+      values: { [employeeDemoMetricKey]: employeeIndex === areaIndex || (employeeIndex === 0 && areaIndex === 1) ? 1 : 0 },
     },
   };
 }));
@@ -69,15 +69,5 @@ export const employeeDemoSequentialConfig: SequentialConfig = {
   noRecordDepartmentsByEmployee: Object.fromEntries(roster.map(({ profile }) => [
     profile.id, pairs.filter(pair => pair.employeeId === profile.id && !pair.record).map(pair => pair.departmentId),
   ])),
-  resolutionEvidence: roster.slice(0, departments.length).flatMap(({ profile }, index) => {
-    const { id, code, metricKey, operator, expectedValue } = rules[index]!;
-    const base = { employeeId: profile.id, departmentId: departments[index]!.id,
-      rule: { id, code, metricKey, operator, expectedValue }, datasetVersion };
-    const suffix = serial(index + 1);
-    return [
-      { ...base, reference: `demo-47-${suffix}-reject`, metrics: { [metricKey]: 1 } },
-      { ...base, reference: `demo-47-${suffix}-accept`, metrics: { [metricKey]: 0 } },
-    ];
-  }),
   visibleReasons: {},
 };

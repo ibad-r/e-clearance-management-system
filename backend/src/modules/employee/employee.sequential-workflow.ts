@@ -71,7 +71,7 @@ export function sequentialStatus(status: string) {
 }
 
 // Caller supplies a transaction. Parent lock serializes every evaluation/resume.
-export async function runSequentialVerification(tx: Executor, caseId: string) {
+export async function runSequentialVerification(tx: Executor, caseId: string, recheck?: { departmentId: string; actorUserId: string }) {
   const [request] = await tx.select().from(s.clearanceRequests).where(eq(s.clearanceRequests.id, caseId)).for("update");
   if (!request) throw new EmployeeApiError(404, "NOT_FOUND", "Clearance case not found");
   if (!request.templateId || request.hrVerifiedAt || request.questionnaireSnapshot || !["IN_PROGRESS", "ACTION_REQUIRED"].includes(request.status)) throw invalidConfig();
@@ -82,12 +82,18 @@ export async function runSequentialVerification(tx: Executor, caseId: string) {
     || typeof stage.ruleSnapshot.datasetVersion !== "string"
     || !stage.ruleSnapshot.datasetVersion.trim())) throw invalidConfig();
   let position = sequentialPosition(stages.map(stage => ({ ...stage, status: sequentialStatus(stage.status) })));
-  while (position.kind === "NEXT") {
+  if (recheck && (position.kind !== "PAUSED" || position.stage.departmentId !== recheck.departmentId)) {
+    throw new EmployeeApiError(409, "CLEARANCE_STAGE_CHANGED", "Refresh the case and recheck the current outstanding department.");
+  }
+  let retry = recheck;
+  while (position.kind === "NEXT" || (retry && position.kind === "PAUSED")) {
     const stepOrder = position.stage.stepOrder;
     const stage = stages.find(item => item.stepOrder === stepOrder);
     if (!stage) throw invalidConfig();
     // An incomplete attempt cannot be silently retried by a normal read or resume.
-    if (stage.status !== "LOCKED") break;
+    if (stage.status !== "LOCKED" && !retry) break;
+    const currentRetry = retry;
+    retry = undefined;
     const [record] = await tx.select().from(s.departmentDemoRecords).where(and(
       eq(s.departmentDemoRecords.employeeId, request.employeeId),
       eq(s.departmentDemoRecords.departmentId, stage.departmentId),
@@ -100,15 +106,21 @@ export async function runSequentialVerification(tx: Executor, caseId: string) {
       : record
         ? { kind: "PRESENT", metrics: record.values }
         : { kind: "ABSENT", datasetVersion });
-    const status = result.status === "ACTION_REQUIRED" ? "OUTSTANDING"
+    const status = result.status === "ACTION_REQUIRED" || (currentRetry && result.status !== "CLEARED") ? "OUTSTANDING"
       : result.status === "NOT_APPLICABLE" ? "SKIPPED"
       : result.status === "INCOMPLETE" ? "CHECKING" : "CLEARED";
     const now = new Date();
     const note = status === "OUTSTANDING"
-      ? visibleText(stage.ruleSnapshot.failedReason) ?? "Resolve the outstanding department issue and submit evidence."
+      ? (result.status === "INCOMPLETE"
+        ? "Department data is unavailable or incomplete. Contact the department, then recheck clearance."
+        : visibleText(stage.ruleSnapshot.failedReason) ?? "Contact the department to resolve the outstanding issue, then recheck clearance.")
       : status === "CHECKING"
         ? visibleText(stage.ruleSnapshot.incompleteReason) ?? "Verification is incomplete. Contact clearance support."
         : null;
+    const demoCount = result.status === "ACTION_REQUIRED" && expected === true
+      && stage.ruleSnapshot.metricKey === "demo_outstanding_items" ? result.checkedValue : null;
+    const updatedNote = note && typeof demoCount === "number"
+      ? `${note} Outstanding demo items: ${demoCount}.` : note;
     const provenance = {
       source: "EMPLOYEE_SEQUENTIAL_VERIFICATION",
       checkedAt: now.toISOString(), outcome: result.status, reason: result.reason,
@@ -119,18 +131,25 @@ export async function runSequentialVerification(tx: Executor, caseId: string) {
       catalogVersion: stage.ruleSnapshot.catalogVersion,
     };
     const [saved] = await tx.update(s.requestStages).set({
-      status, outstandingNote: note, startedAt: now, lastCheckedAt: now,
+      status, outstandingNote: updatedNote, startedAt: stage.startedAt ?? now, lastCheckedAt: now,
       clearedAt: status === "CLEARED" ? now : null,
       checkedValue: "checkedValue" in result ? result.checkedValue : null,
       verificationSnapshot: { ...provenance, attempts: [provenance] },
     }).where(eq(s.requestStages.id, stage.id)).returning();
     if (!saved) throw invalidConfig();
-    if (status === "OUTSTANDING") {
+    if (currentRetry) {
+      const [issue] = await tx.update(s.clearanceIssues).set(status === "CLEARED"
+        ? { status: "RESOLVED", resolvedAt: now }
+        : { reason: updatedNote ?? "Department action required" })
+        .where(and(eq(s.clearanceIssues.requestStageId, stage.id), eq(s.clearanceIssues.status, "OPEN")))
+        .returning({ id: s.clearanceIssues.id });
+      if (!issue) throw invalidConfig();
+    } else if (status === "OUTSTANDING") {
       await tx.insert(s.clearanceIssues).values({ requestStageId: stage.id,
-        status: "OPEN", reason: note ?? "Department action required", openedAt: now });
+        status: "OPEN", reason: updatedNote ?? "Department action required", openedAt: now });
     }
-    await tx.insert(s.auditLogs).values({ actorUserId: null, requestId: caseId,
-      action: "EMPLOYEE_SEQUENTIAL_DEPARTMENT_EVALUATED", entityType: "request_stage", entityId: stage.id,
+    await tx.insert(s.auditLogs).values({ actorUserId: currentRetry?.actorUserId ?? null, requestId: caseId,
+      action: currentRetry ? "EMPLOYEE_SEQUENTIAL_DEPARTMENT_RECHECKED" : "EMPLOYEE_SEQUENTIAL_DEPARTMENT_EVALUATED", entityType: "request_stage", entityId: stage.id,
       createdAt: now, details: { ...provenance, departmentId: stage.departmentId,
         stepOrder: stage.stepOrder, previousStatus: sequentialStatus(stage.status), newStatus: sequentialStatus(status) } });
     const index = stages.findIndex(item => item.id === stage.id);

@@ -5,7 +5,7 @@ import { parse } from "yaml";
 import { describe, expect, it } from "vitest";
 import { signupCompleteSchema } from "../auth/student-signup.schemas";
 import { clearanceRequestStatusEnum } from "../../db/schema";
-import { createCaseSchema, resolutionSubmissionSchema } from "../employee/employee.schemas";
+import { createCaseSchema, recheckClearanceSchema } from "../employee/employee.schemas";
 
 const path = resolve(__dirname, "../../../../docs/references/openapi_employee_v1.yaml");
 const contract = parse(readFileSync(path, "utf8"));
@@ -23,7 +23,7 @@ describe("Canonical OpenAPI delivered clearance contract", () => {
       "GET /student/requests/{requestId}", "POST /student/requests/{requestId}/recheck",
       "POST /auth/employee/signup/start", "POST /auth/employee/signup/verify", "POST /auth/employee/signup/complete",
       "GET /employee/profile", "POST /employee/cases", "GET /employee/cases", "GET /employee/cases/{caseId}",
-      "POST /employee/issues/{issueId}/resolutions",
+      "POST /employee/cases/{caseId}/recheck",
     ].sort());
     for (const operation of retired) {
       const [method, route] = operation.split(" ");
@@ -44,14 +44,15 @@ describe("Canonical OpenAPI delivered clearance contract", () => {
       expect(operation.responses["503"]).toBeDefined();
     }
   });
-  it("matches the runtime form and evidence payload and preserves historical states", () => {
+  it("matches the runtime form and recheck payload and preserves historical states", () => {
     const schemas = contract.components.schemas;
     expect(Object.keys(schemas.CreateEmployeeCaseRequest.properties).sort()).toEqual(Object.keys(createCaseSchema.shape).sort());
     expect(schemas.CreateEmployeeCaseRequest.required.sort()).toEqual(["lastWorkingDate", "reasonForLeaving"].sort());
     expect(schemas.EmployeeRequestStatus.enum).toEqual(clearanceRequestStatusEnum.enumValues);
-    expect(Object.keys(schemas.ResolutionRequest.properties).sort()).toEqual(Object.keys(resolutionSubmissionSchema.shape).sort());
-    expect(schemas.ResolutionResult.properties.decision.enum).toEqual(["ACCEPTED", "REJECTED"]);
-    expect(schemas.Stage.properties.status.enum).toEqual(expect.arrayContaining(["ACTION_REQUIRED", "NOT_APPLICABLE", "CLEARED", "LOCKED", "CHECKING"]));
+    expect(Object.keys(schemas.EmployeeRecheckRequest.properties).sort()).toEqual(Object.keys(recheckClearanceSchema.shape).sort());
+    expect(contract.paths["/employee/cases/{caseId}/recheck"].post.responses["200"]).toBeDefined();
+    expect(contract.paths["/employee/issues/{issueId}/resolutions"]).toBeUndefined();
+    expect(schemas.Stage.properties.status.enum).toEqual(expect.arrayContaining(["ACTION_REQUIRED", "NOT_APPLICABLE", "CLEARED", "WAITING", "LOCKED", "CHECKING"]));
     for (const name of ["questionnaireVersion", "questionnaireAnswers", "departmentRecommendation", "hrSelection", "confirmedDepartmentIds"]) {
       expect(schemas.CaseDetail.properties[name].deprecated).toBe(true);
     }

@@ -8,7 +8,7 @@ import {
   recommendationSchema,
 } from "./employee.questionnaire";
 import { EmployeeApiError } from "./employee.errors";
-import { caseIdSchema, createCaseSchema, listCasesQuerySchema } from "./employee.schemas";
+import { caseIdSchema, createCaseSchema, listCasesQuerySchema, recheckClearanceSchema } from "./employee.schemas";
 import type {
   EmployeeCase,
   EmployeeCaseService,
@@ -28,7 +28,6 @@ import type {
 
 import type { SequentialConfig } from "./employee.sequential-config";
 import { loadSequentialTemplate, runSequentialVerification } from "./employee.sequential-workflow";
-import { submitSequentialResolution } from "./employee.sequential-resolution";
 import { publicStageStatus, sequentialCaseFields } from "./employee.sequential-view";
 
 export interface EmployeeServiceOptions {
@@ -308,15 +307,22 @@ export function createEmployeeCaseService(
       throw new Error("Clearance submission attempts exhausted");
     },
 
-    async submitResolution(identity, rawIssueId, input) {
+    async recheckClearance(identity, rawCaseId, input) {
       const principal = parsePrincipal(identity);
-      const issueId = caseIdSchema.parse(rawIssueId);
+      const caseId = caseIdSchema.parse(rawCaseId);
+      const { departmentId } = recheckClearanceSchema.parse(input);
       return database.transaction(async (transaction) => {
         const employee = await loadProfile(transaction, principal, true);
-        const result = await submitSequentialResolution(transaction, employee.id, principal.userId, issueId, input, options.sequentialConfig);
-        const [view] = await caseViews(transaction, [result.request]);
+        const [owned] = await transaction.select().from(clearanceRequests)
+          .where(and(eq(clearanceRequests.id, caseId), eq(clearanceRequests.employeeId, employee.id))).for("update");
+        if (!owned) throw new EmployeeApiError(404, "NOT_FOUND", "Clearance case not found");
+        if (owned.status !== "ACTION_REQUIRED") {
+          throw new EmployeeApiError(409, "CLEARANCE_STAGE_CHANGED", "Refresh the case and recheck the current outstanding department.");
+        }
+        const result = await runSequentialVerification(transaction, caseId, { departmentId, actorUserId: principal.userId });
+        const [view] = await caseViews(transaction, [result]);
         if (!view) throw configurationError();
-        return { resolutionId: result.resolutionId, decision: result.decision, case: view };
+        return view;
       });
     },
 

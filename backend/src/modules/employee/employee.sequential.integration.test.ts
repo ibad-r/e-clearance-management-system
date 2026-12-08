@@ -12,8 +12,6 @@ import type { VerifiedEmployeeIdentity } from "./employee.types";
 type Database = NodePgDatabase<typeof s>;
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 const submission = { lastWorkingDate: "2026-12-31", reasonForLeaving: "Fictional Issue 37 integration test" };
-const acceptedReference = "fictional_accepted";
-const rejectedReference = "fictional_rejected";
 const rule = { metricKey: "fictional_ready", operator: "EQ" as const, expectedValue: true };
 
 async function fixture(tx: Tx, holds: number[] = [2, 5]) {
@@ -37,16 +35,9 @@ async function fixture(tx: Tx, holds: number[] = [2, 5]) {
     .map(departmentId => ({ employeeId, departmentId, values: { fictional_ready: !holds.includes(departments.indexOf(departmentId) + 1) } })));
   const config = sequentialConfigSchema.parse({ catalogVersion: "fictional-issue37-catalog-v1", datasetVersion: "fictional-issue37-data-v1",
     catalogByCategory: { [categoryId]: departments }, completeDemoEmployeeIds: [employeeId],
-    resolutionEvidence: holds.flatMap(step => [true, false].map(ready => ({ employeeId, departmentId: departments[step - 1]!,
-      reference: ready ? acceptedReference : rejectedReference, datasetVersion: "fictional-issue37-resolution-v1", rule,
-      metrics: { fictional_ready: ready } }))),
-    visibleReasons: Object.fromEntries(rules.map(id => [id, { failed: "Fictional obligation requires evidence." }])) });
+    visibleReasons: Object.fromEntries(rules.map(id => [id, { failed: "Fictional obligation requires action." }])) });
   return { identity, other, employeeId, otherId, categoryId, templateId, departments, config,
     service: createEmployeeCaseService(tx, { sequentialConfig: config }) };
-}
-
-function evidence(reference: string, submissionId = randomUUID()) {
-  return { submissionId, explanation: "Fictional resolution explanation", evidenceReference: reference };
 }
 
 describe("Issue 37 real PostgreSQL sequential workflow", { concurrent: false }, () => {
@@ -65,17 +56,17 @@ describe("Issue 37 real PostgreSQL sequential workflow", { concurrent: false }, 
     } catch (error) { if (error !== rollback) throw error; }
   }
 
-  it("pauses, rejects evidence, resumes across two holds and completes with certificate eligibility", async () => {
+  it("pauses, retains an unresolved hold, resumes across two holds and completes with certificate eligibility", async () => {
     await isolated(async tx => {
       const f = await fixture(tx);
       const initial = await f.service.createCase(f.identity, submission);
       expect(initial).toMatchObject({ status: "ACTION_REQUIRED", workflow: "EMPLOYEE_SEQUENTIAL_V1",
         certificateEligible: false, currentDepartmentId: f.departments[1], questionnaireAnswers: null, hrSelection: null });
-      expect(initial.stages.map(row => row.status)).toEqual(["CLEARED", "ACTION_REQUIRED", ...Array(12).fill("LOCKED")]);
+      expect(initial.stages.map(row => row.status)).toEqual(["CLEARED", "ACTION_REQUIRED", ...Array(12).fill("WAITING")]);
       expect(initial.approvals).toEqual([]);
       expect(initial.issues).toHaveLength(1);
       const firstIssue = initial.issues[0]!;
-      expect(firstIssue.reason).toBe("Fictional obligation requires evidence.");
+      expect(firstIssue.reason).toBe("Fictional obligation requires action.");
       const raw = await tx.select().from(s.clearanceRequests).where(eq(s.clearanceRequests.id, initial.id));
       expect(raw[0]).toMatchObject({ templateId: f.templateId, questionnaireSnapshot: null, departmentRecommendationSnapshot: null,
         hrVerifiedAt: null, hrVerifiedById: null, selectionRevision: 0 });
@@ -85,35 +76,33 @@ describe("Issue 37 real PostgreSQL sequential workflow", { concurrent: false }, 
       expect(saved[1]?.verificationSnapshot).toMatchObject({ outcome: "ACTION_REQUIRED", datasetVersion: "fictional-issue37-data-v1" });
       await expect(f.service.createCase(f.identity, submission)).rejects.toMatchObject({ status: 409, code: "ACTIVE_CASE_EXISTS" });
       await expect(f.service.getCase(f.other, initial.id)).rejects.toMatchObject({ status: 404 });
-      await expect(f.service.submitResolution(f.other, firstIssue.id, evidence(acceptedReference))).rejects.toMatchObject({ status: 404 });
-      const bad = evidence(rejectedReference);
-      const rejected = await f.service.submitResolution(f.identity, firstIssue.id, bad);
-      expect(rejected.decision).toBe("REJECTED");
-      expect(rejected.case.status).toBe("ACTION_REQUIRED");
-      expect(rejected.case.stages.map(row => row.status)).toEqual(initial.stages.map(row => row.status));
-      expect(rejected.case.issues[0]?.reason).toContain("Evidence");
-      await expect(f.service.submitResolution(f.identity, firstIssue.id, bad)).rejects.toMatchObject({ status: 409 });
-      const accepted = await f.service.submitResolution(f.identity, firstIssue.id, evidence(acceptedReference));
-      expect(accepted.decision).toBe("ACCEPTED");
-      expect(accepted.case.status).toBe("ACTION_REQUIRED");
-      expect(accepted.case.stages.map(row => row.status)).toEqual(["CLEARED", "CLEARED", "NOT_APPLICABLE", "NOT_APPLICABLE", "ACTION_REQUIRED", ...Array(9).fill("LOCKED")]);
-      expect(accepted.case.currentDepartmentId).toBe(f.departments[4]);
-      expect(accepted.case.certificateEligible).toBe(false);
-      const secondIssue = accepted.case.issues.find(issue => issue.status === "OPEN");
-      expect(secondIssue).toBeDefined();
-      const complete = await f.service.submitResolution(f.identity, secondIssue!.id, evidence(acceptedReference));
-      expect(complete.case).toMatchObject({ status: "COMPLETED", certificateEligible: true, currentDepartmentId: null, certificateId: null });
-      expect(complete.case.completedAt).not.toBeNull();
-      expect(complete.case.stages).toHaveLength(14);
-      expect(complete.case.stages.every(stage => ["CLEARED", "NOT_APPLICABLE"].includes(stage.status))).toBe(true);
-      expect(complete.case.issues.every(issue => issue.status === "RESOLVED")).toBe(true);
-      expect(await f.service.getCase(f.identity, initial.id)).toEqual(complete.case);
-      expect(await f.service.listCases(f.identity)).toEqual([complete.case]);
+      const departmentId = f.departments[1]!;
+      await expect(f.service.recheckClearance(f.other, initial.id, { departmentId })).rejects.toMatchObject({ status: 404 });
+      const stillPaused = await f.service.recheckClearance(f.identity, initial.id, { departmentId });
+      expect(stillPaused.stages.map(row => row.status)).toEqual(initial.stages.map(row => row.status));
+      expect(stillPaused.issues).toHaveLength(1);
+      const clear = (id: string) => tx.update(s.departmentDemoRecords).set({ values: { fictional_ready: true } })
+        .where(and(eq(s.departmentDemoRecords.employeeId, f.employeeId), eq(s.departmentDemoRecords.departmentId, id)));
+      await clear(departmentId);
+      const resumed = await f.service.recheckClearance(f.identity, initial.id, { departmentId });
+      expect(resumed.stages.map(row => row.status)).toEqual(["CLEARED", "CLEARED", "NOT_APPLICABLE", "NOT_APPLICABLE", "ACTION_REQUIRED", ...Array(9).fill("WAITING")]);
+      expect(resumed.currentDepartmentId).toBe(f.departments[4]);
+      expect(resumed.certificateEligible).toBe(false);
+      await expect(f.service.recheckClearance(f.identity, initial.id, { departmentId })).rejects.toMatchObject({ status: 409 });
+      await clear(f.departments[4]!);
+      const complete = await f.service.recheckClearance(f.identity, initial.id, { departmentId: f.departments[4]! });
+      expect(complete).toMatchObject({ status: "COMPLETED", certificateEligible: true, currentDepartmentId: null, certificateId: null });
+      expect(complete.completedAt).not.toBeNull();
+      expect(complete.stages).toHaveLength(14);
+      expect(complete.stages.every(stage => ["CLEARED", "NOT_APPLICABLE"].includes(stage.status))).toBe(true);
+      expect(complete.issues.every(issue => issue.status === "RESOLVED")).toBe(true);
+      expect(await f.service.getCase(f.identity, initial.id)).toEqual(complete);
+      expect(await f.service.listCases(f.identity)).toEqual([complete]);
       const audits = await tx.select().from(s.auditLogs).where(eq(s.auditLogs.requestId, initial.id));
       expect(audits.filter(row => row.action === "EMPLOYEE_SEQUENTIAL_DEPARTMENT_EVALUATED")).toHaveLength(14);
-      expect(audits.filter(row => row.action === "EMPLOYEE_SEQUENTIAL_EVIDENCE_EVALUATED")).toHaveLength(3);
-      expect(audits.filter(row => row.action === "EMPLOYEE_EVIDENCE_SUBMITTED").every(row => row.actorUserId === f.identity.userId)).toBe(true);
-      expect(JSON.stringify(complete.case)).not.toContain("PRIVATE SOURCE MESSAGE");
+      expect(audits.filter(row => row.action === "EMPLOYEE_SEQUENTIAL_DEPARTMENT_RECHECKED")).toHaveLength(3);
+      expect(audits.filter(row => row.action === "EMPLOYEE_SEQUENTIAL_DEPARTMENT_RECHECKED").every(row => row.actorUserId === f.identity.userId)).toBe(true);
+      expect(JSON.stringify(complete)).not.toContain("PRIVATE SOURCE MESSAGE");
     });
   });
 
@@ -142,7 +131,7 @@ describe("Issue 37 real PostgreSQL sequential workflow", { concurrent: false }, 
       await tx.update(s.departmentDemoRecords).set({ values: {} }).where(and(eq(s.departmentDemoRecords.employeeId, f.employeeId), eq(s.departmentDemoRecords.departmentId, f.departments[0]!)));
       const item = await f.service.createCase(f.identity, submission);
       expect(item).toMatchObject({ status: "IN_PROGRESS", certificateEligible: false, currentDepartmentId: f.departments[0] });
-      expect(item.stages.map(stage => stage.status)).toEqual(["CHECKING", ...Array(13).fill("LOCKED")]);
+      expect(item.stages.map(stage => stage.status)).toEqual(["CHECKING", ...Array(13).fill("WAITING")]);
       expect(item.issues).toEqual([]);
     });
   });
