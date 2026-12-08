@@ -7,6 +7,7 @@ import { validateBody } from "../../middleware/validateBody";
 import { loginSchema, type LoginInput } from "./auth.schemas";
 import { authenticateUser } from "./auth.service";
 import { signAccessToken } from "./auth.tokens";
+import { passwordRouter } from "./password.routes";
 
 import { createStudentSignupRouter } from "./student-signup.routes";
 import { configureStudentSignup } from "./student-signup.wiring";
@@ -14,6 +15,7 @@ import { createPostgresStudentSignupStore } from "../../db/student-signup-store"
 import { db } from "../../db";
 
 export const authRouter = Router();
+authRouter.use(passwordRouter);
 
 // Issue #45: use only the real store; signup remains disabled without explicit mail configuration.
 const signupService = configureStudentSignup(createPostgresStudentSignupStore(db));
@@ -39,17 +41,15 @@ authRouter.post(
     try {
       const input = req.body as LoginInput;
 
-      const user = await authenticateUser(input);
+      const account = await authenticateUser(input);
 
-      if (!user) {
+      if (!account) {
         sendUnauthorized(res, "Invalid credentials");
         return;
       }
 
-      const accessToken = signAccessToken(
-       user.id,
-       user.role
-);
+      const { tokenVersion, ...user } = account;
+      const accessToken = signAccessToken(user.id, user.role, tokenVersion);
 
       res.status(200).json({
         accessToken,

@@ -1,3 +1,4 @@
+import { notify } from "../account/notification-events";
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, notInArray } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -283,7 +284,8 @@ export function createEmployeeCaseService(
               action: "EMPLOYEE_CASE_SUBMITTED", entityType: "clearance_request", entityId: created.id,
               details: { stageCount: 14, approvalCount: 0, initialStatus: "IN_PROGRESS", workflow: "EMPLOYEE_SEQUENTIAL_V1" },
             });
-            const evaluated = await runSequentialVerification(transaction, created.id);
+            await notify(transaction, principal.userId, "EMPLOYEE", "SUBMITTED", created.id);
+            const evaluated = await runSequentialVerification(transaction, created.id, principal.userId);
             const [view] = await caseViews(transaction, [evaluated]);
             if (!view) throw new Error("Created clearance case could not be read");
             return view;
@@ -319,7 +321,7 @@ export function createEmployeeCaseService(
         if (owned.status !== "ACTION_REQUIRED") {
           throw new EmployeeApiError(409, "CLEARANCE_STAGE_CHANGED", "Refresh the case and recheck the current outstanding department.");
         }
-        const result = await runSequentialVerification(transaction, caseId, { departmentId, actorUserId: principal.userId });
+        const result = await runSequentialVerification(transaction, caseId, principal.userId, { departmentId, actorUserId: principal.userId });
         const [view] = await caseViews(transaction, [result]);
         if (!view) throw configurationError();
         return view;

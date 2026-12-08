@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -98,6 +98,7 @@ describe("Configured mounted HTTP workflows with real shared authentication", { 
           if (studentIds.length) {
             const departments = await tx.select({ id: s.studentRequestDepartments.id }).from(s.studentRequestDepartments).where(inArray(s.studentRequestDepartments.requestId, studentIds));
             await tx.delete(s.auditLogs).where(inArray(s.auditLogs.entityId, [...studentIds, ...departments.map((item) => item.id)]));
+            await tx.delete(s.certificates).where(inArray(s.certificates.studentRequestId, studentIds));
             await tx.delete(s.studentRequestDepartments).where(inArray(s.studentRequestDepartments.requestId, studentIds));
             await tx.delete(s.studentRequests).where(inArray(s.studentRequests.id, studentIds));
           }
@@ -115,6 +116,7 @@ describe("Configured mounted HTTP workflows with real shared authentication", { 
                 await tx.delete(s.clearanceIssues).where(inArray(s.clearanceIssues.id, issueIds));
               }
             }
+            await tx.delete(s.certificates).where(inArray(s.certificates.requestId, caseIds));
             await tx.delete(s.requestStages).where(inArray(s.requestStages.requestId, caseIds));
             await tx.delete(s.clearanceRequests).where(inArray(s.clearanceRequests.id, caseIds));
           }
@@ -126,6 +128,7 @@ describe("Configured mounted HTTP workflows with real shared authentication", { 
           await tx.delete(s.studentProfiles).where(inArray(s.studentProfiles.id, profileIds));
           await tx.delete(s.employees).where(inArray(s.employees.id, employeeIds));
           await tx.delete(s.employeeCategories).where(eq(s.employeeCategories.id, categoryId));
+          await tx.delete(s.notifications).where(inArray(s.notifications.userId, accounts.map(item => item.id)));
           await tx.delete(s.users).where(inArray(s.users.id, accounts.map((item) => item.id)));
         });
       }
@@ -219,4 +222,143 @@ describe("Configured mounted HTTP workflows with real shared authentication", { 
     const detail = await request(app).get(`/api/v1/employee/cases/${item.id}`).set("Authorization", auth(4));
     expect(detail.body.data).toMatchObject({ status: "ACTION_REQUIRED", certificateEligible: false });
   });
+
+  it("issues PDFs for eligible owners only, verifies QR tokens and keeps snapshots immutable", async () => {
+    const key = randomBytes(32).toString("hex");
+    vi.stubEnv("CERTIFICATE_VERIFICATION_HMAC_KEY", key);
+    vi.stubEnv("CERTIFICATE_PUBLIC_ORIGIN", "https://clearance.example.invalid");
+    try {
+      const [student] = await database.select().from(s.studentRequests).where(eq(s.studentRequests.studentProfileId, profileIds[0]!));
+      const [studentHold] = await database.select().from(s.studentRequests).where(eq(s.studentRequests.studentProfileId, profileIds[1]!));
+      const [employee] = await database.select().from(s.clearanceRequests).where(eq(s.clearanceRequests.employeeId, employeeIds[0]!));
+      const [employeeHold] = await database.select().from(s.clearanceRequests).where(eq(s.clearanceRequests.employeeId, employeeIds[2]!));
+      const download = (id: string, owner: number) => request(app).get(`/api/v1/certificates/${id}/pdf`).set("Authorization", auth(owner));
+      expect((await download(studentHold!.id, 1)).status).toBe(409);
+      expect((await download(employeeHold!.id, 4)).status).toBe(409);
+      expect((await download(student!.id, 2)).status).toBe(404);
+      expect((await download(student!.id, 1)).status).toBe(404);
+      expect((await download(employee!.id, 0)).status).toBe(404);
+      for (const [id, index, role] of [[student!.id, 0, "STUDENT"], [employee!.id, 2, "EMPLOYEE"]] as const) {
+        const [issued, concurrent] = await Promise.all([download(id, index), download(id, index)]);
+        expect(issued.status).toBe(200);
+        expect(concurrent.status).toBe(200);
+        expect(issued.headers["content-type"]).toBe("application/pdf");
+        expect(issued.body.subarray(0, 5).toString()).toBe("%PDF-");
+        const filter = eq(role === "STUDENT" ? s.certificates.studentRequestId : s.certificates.requestId, id);
+        const [certificate] = await database.select().from(s.certificates).where(filter);
+        expect(certificate!.snapshot?.areas.length).toBe(role === "STUDENT" ? 5 : 14);
+        const token = createHmac("sha256", Buffer.from(key, "hex")).update(`certificate-verify-v1:${certificate!.id}`).digest("hex");
+        expect(certificate!.verificationToken).not.toBe(token);
+        expect(issued.body.includes(Buffer.from(`/api/v1/certificates/verify/${token}`))).toBe(true);
+        const checked = await request(app).get(`/api/v1/certificates/verify/${token}`);
+        expect(checked.body.data).toEqual({ valid: true, reference: certificate!.certificateNumber, type: role,
+          issuedAt: certificate!.issuedAt.toISOString() });
+        if (role === "STUDENT") {
+          await database.update(s.studentRequests).set({ studentName: "Changed after issuance" }).where(eq(s.studentRequests.id, id));
+        } else {
+          await database.update(s.employees).set({ fullName: "Changed after issuance" }).where(eq(s.employees.id, employeeIds[0]!));
+        }
+        expect((await download(id, index)).status).toBe(200);
+        expect(await database.select().from(s.certificates).where(filter)).toEqual([certificate]);
+        await database.update(s.certificates).set({ revokedAt: new Date() }).where(filter);
+        expect((await request(app).get(`/api/v1/certificates/verify/${token}`)).body).toEqual({ data: { valid: false } });
+      }
+      expect((await request(app).get("/api/v1/certificates/verify/" + "0".repeat(64))).status).toBe(404);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("delivers deduplicated notifications and isolates read operations for both roles", async () => {
+    for (const [index, foreign] of [[0, 2], [2, 0]] as const) {
+      const feed = () => request(app).get("/api/v1/notifications?unread=true&limit=2").set("Authorization", auth(index));
+      const first = await feed();
+      expect(first.status).toBe(200);
+      expect(first.body.data.unreadCount).toBeGreaterThan(2);
+      expect(first.body.data.nextOffset).toBe(2);
+      const all = await request(app).get("/api/v1/notifications").set("Authorization", auth(index));
+      for (const event of ["SUBMITTED", "CLEARED", "COMPLETED", "CERTIFICATE_ISSUED"]) {
+        expect(all.body.data.items.filter((item: { type: string }) => item.type === event).length).toBe(event === "CLEARED" ? (index === 0 ? 4 : 2) : 1);
+      }
+      const id = first.body.data.items[0].id;
+      const mark = (owner: number) => request(app).post(`/api/v1/notifications/${id}/read`).set("Authorization", auth(owner));
+      expect((await mark(foreign)).status).toBe(404);
+      expect((await mark(index)).status).toBe(204);
+      expect((await feed()).body.data.unreadCount).toBe(first.body.data.unreadCount - 1);
+      expect((await request(app).post("/api/v1/notifications/read-all").set("Authorization", auth(index))).status).toBe(204);
+      expect((await feed()).body.data).toEqual({ items: [], unreadCount: 0, nextOffset: null });
+    }
+  });
+
+  it("changes passwords and revokes old JWTs for Student and Employee", async () => {
+    for (const index of [0, 2]) {
+      const endpoint = () => request(app).post("/api/v1/auth/change-password").set("Authorization", auth(index));
+      const updated = randomBytes(24).toString("hex");
+      expect((await endpoint().send({ currentPassword: "invalid", newPassword: updated, confirmPassword: updated })).status).toBe(400);
+      expect((await endpoint().send({ currentPassword: password, newPassword: password, confirmPassword: password })).status).toBe(400);
+      expect((await endpoint().send({ currentPassword: password, newPassword: "weak", confirmPassword: "weak" })).status).toBe(400);
+      expect((await endpoint().send({ currentPassword: password, newPassword: updated, confirmPassword: updated })).status).toBe(204);
+      expect((await request(app).get("/api/v1/auth/me").set("Authorization", auth(index))).status).toBe(401);
+      expect((await request(app).post("/api/v1/auth/login").send({ email: accounts[index]!.email, password })).status).toBe(401);
+      expect((await request(app).post("/api/v1/auth/login").send({ email: accounts[index]!.email, password: updated })).status).toBe(200);
+    }
+  });
+
+  it.skipIf(process.env.ISSUE45_RUN_MAILPIT !== "1")("recovers existing accounts for both roles with single-use proof", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("PASSWORD_RECOVERY_MAIL_MODE", "mailpit");
+    vi.stubEnv("PASSWORD_RECOVERY_HMAC_KEY", randomBytes(32).toString("hex"));
+    const base = "/api/v1/auth/forgot-password";
+    try {
+      const absent = await request(app).post(base + "/start").send({ email: "missing@example.invalid" });
+      expect(absent.status).toBe(202);
+      for (const index of [1, 3]) {
+        const email = accounts[index]!.email;
+        const start = await request(app).post(base + "/start").send({ email });
+        expect(start.status).toBe(absent.status);
+        expect(start.body).toEqual(absent.body);
+        let otp = "";
+        for (let attempt = 0; attempt < 30 && !otp; attempt++) {
+          const result = await fetch("http://127.0.0.1:8025/api/v1/messages").then(response => response.json()) as {
+            messages: { ID: string; To: { Address: string }[] }[];
+          };
+          const item = result.messages.find(message => message.To.some(recipient => recipient.Address === email));
+          if (item) {
+            const detail = await fetch(`http://127.0.0.1:8025/api/v1/message/${item.ID}`).then(response => response.json()) as { Text: string };
+            otp = /code is (\d{6})/.exec(detail.Text)?.[1] ?? "";
+          }
+          await new Promise(resolve => setTimeout(resolve, 75));
+        }
+        expect(otp.length).toBe(6);
+        const [challenge] = await database.select().from(s.passwordRecovery).where(eq(s.passwordRecovery.userId, accounts[index]!.id));
+        expect(challenge!.otpDigest).toMatch(/^[a-f0-9]{64}$/);
+        const row = eq(s.passwordRecovery.userId, accounts[index]!.id);
+        if (index === 1) {
+          await database.update(s.passwordRecovery).set({ sentAt: new Date(Date.now() - 310_000) }).where(row);
+          expect((await request(app).post(base + "/verify").send({ email, otp })).status).toBe(400);
+          await database.update(s.passwordRecovery).set({ sentAt: challenge!.sentAt }).where(row);
+          const wrongOtp = otp === "000000" ? "000001" : "000000";
+          for (let attempt = 0; attempt < 5; attempt++) {
+            expect((await request(app).post(base + "/verify").send({ email, otp: wrongOtp })).status).toBe(400);
+          }
+          expect((await request(app).post(base + "/verify").send({ email, otp })).status).toBe(400);
+          await database.update(s.passwordRecovery).set({ attempts: 0 }).where(row);
+        }
+        const verified = await request(app).post(base + "/verify").send({ email, otp });
+        expect(verified.status).toBe(200);
+        expect((await request(app).post(base + "/verify").send({ email, otp })).status).toBe(400);
+        const newPassword = randomBytes(32).toString("hex");
+        const reset = { resetProof: verified.body.data.resetProof, newPassword, confirmPassword: newPassword };
+        if (index === 1) {
+          const [proof] = await database.select().from(s.passwordRecovery).where(row);
+          await database.update(s.passwordRecovery).set({ proofExpiresAt: new Date(Date.now() - 1000) }).where(row);
+          expect((await request(app).post(base + "/reset").send(reset)).status).toBe(400);
+          await database.update(s.passwordRecovery).set({ proofExpiresAt: proof!.proofExpiresAt }).where(row);
+        }
+        expect((await request(app).post(base + "/reset").send(reset)).status).toBe(204);
+        expect((await request(app).post(base + "/reset").send(reset)).status).toBe(400);
+        expect((await request(app).get("/api/v1/auth/me").set("Authorization", auth(index))).status).toBe(401);
+        expect((await request(app).post("/api/v1/auth/login").send({ email, password: newPassword })).status).toBe(200);
+      }
+    } finally { vi.unstubAllEnvs(); }
+  }, 15000);
+
 });

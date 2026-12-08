@@ -24,6 +24,15 @@ describe("Canonical OpenAPI delivered clearance contract", () => {
       "POST /auth/employee/signup/start", "POST /auth/employee/signup/verify", "POST /auth/employee/signup/complete",
       "GET /employee/profile", "POST /employee/cases", "GET /employee/cases", "GET /employee/cases/{caseId}",
       "POST /employee/cases/{caseId}/recheck",
+      "GET /notifications",
+      "POST /notifications/read-all",
+      "POST /notifications/{notificationId}/read",
+      "POST /auth/change-password",
+      "POST /auth/forgot-password/start",
+      "POST /auth/forgot-password/verify",
+      "POST /auth/forgot-password/reset",
+      "GET /certificates/{clearanceId}/pdf",
+      "GET /certificates/verify/{token}",
     ].sort());
     for (const operation of retired) {
       const [method, route] = operation.split(" ");

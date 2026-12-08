@@ -1,3 +1,4 @@
+import { notify } from "../account/notification-events";
 import { and, asc, eq } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import * as s from "../../db/schema";
@@ -71,7 +72,7 @@ export function sequentialStatus(status: string) {
 }
 
 // Caller supplies a transaction. Parent lock serializes every evaluation/resume.
-export async function runSequentialVerification(tx: Executor, caseId: string, recheck?: { departmentId: string; actorUserId: string }) {
+export async function runSequentialVerification(tx: Executor, caseId: string, userId: string, recheck?: { departmentId: string; actorUserId: string }) {
   const [request] = await tx.select().from(s.clearanceRequests).where(eq(s.clearanceRequests.id, caseId)).for("update");
   if (!request) throw new EmployeeApiError(404, "NOT_FOUND", "Clearance case not found");
   if (!request.templateId || request.hrVerifiedAt || request.questionnaireSnapshot || !["IN_PROGRESS", "ACTION_REQUIRED"].includes(request.status)) throw invalidConfig();
@@ -137,6 +138,9 @@ export async function runSequentialVerification(tx: Executor, caseId: string, re
       verificationSnapshot: { ...provenance, attempts: [provenance] },
     }).where(eq(s.requestStages.id, stage.id)).returning();
     if (!saved) throw invalidConfig();
+    if (stage.status !== status && (status === "OUTSTANDING" || status === "CLEARED")) {
+      await notify(tx, userId, "EMPLOYEE", status === "OUTSTANDING" ? "ACTION_REQUIRED" : "CLEARED", stage.id);
+    }
     if (currentRetry) {
       const [issue] = await tx.update(s.clearanceIssues).set(status === "CLEARED"
         ? { status: "RESOLVED", resolvedAt: now }
@@ -170,6 +174,7 @@ export async function runSequentialVerification(tx: Executor, caseId: string, re
   const [saved] = await tx.update(s.clearanceRequests).set({ status, updatedAt: now,
     completedAt: status === "COMPLETED" ? now : null }).where(eq(s.clearanceRequests.id, caseId)).returning();
   if (!saved) throw invalidConfig();
+  if (status === "COMPLETED") await notify(tx, userId, "EMPLOYEE", "COMPLETED", caseId);
   await tx.insert(s.auditLogs).values({ actorUserId: null, requestId: caseId,
     action: "EMPLOYEE_SEQUENTIAL_REQUEST_STATUS_CHANGED", entityType: "clearance_request", entityId: caseId,
     createdAt: now, details: { previousStatus: request.status, newStatus: status, source: SEQUENTIAL_WORKFLOW } });

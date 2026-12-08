@@ -10,3 +10,4 @@ export * from "./student";
 export * from "./student-mock";
 export * from "./student-signup";
 export * from "./employee-signup";
+export * from "./password-recovery";

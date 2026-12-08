@@ -19,7 +19,7 @@ async function getDatabase() {
 
 export async function authenticateUser(
   input: LoginInput
-): Promise<PublicUser | null> {
+): Promise<(PublicUser & { tokenVersion: number }) | null> {
   const db = await getDatabase();
 
   const emailMatch = "email" in input ? eq(users.email, input.email.toLowerCase()) : undefined;
@@ -38,6 +38,7 @@ export async function authenticateUser(
       role: users.role,
       passwordHash: users.passwordHash,
       isActive: users.isActive,
+      tokenVersion: users.tokenVersion,
       studentProfileId: studentProfiles.id,
     })
     .from(users)
@@ -69,13 +70,14 @@ export async function authenticateUser(
     email: user.email,
     fullName: user.fullName,
     role: user.role,
+    tokenVersion: user.tokenVersion,
   };
 }
 
 
 export async function findActiveUserById(
   userId: string
-): Promise<PublicUser | null> {
+): Promise<(PublicUser & { tokenVersion: number }) | null> {
   if (!z.uuid().safeParse(userId).success) {
     return null;
   }
@@ -89,6 +91,7 @@ export async function findActiveUserById(
       fullName: users.fullName,
       role: users.role,
       isActive: users.isActive,
+      tokenVersion: users.tokenVersion,
     })
     .from(users)
     .where(eq(users.id, userId))
@@ -105,5 +108,6 @@ export async function findActiveUserById(
     email: user.email,
     fullName: user.fullName,
     role: user.role,
+    tokenVersion: user.tokenVersion,
   };
 }

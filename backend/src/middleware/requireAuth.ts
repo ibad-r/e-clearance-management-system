@@ -12,6 +12,7 @@ import {
 
 export interface AuthContext {
   userId: string;
+  tokenVersion: number;
   role: PublicUser["role"];
   user: PublicUser;
 }
@@ -57,16 +58,18 @@ export const requireAuth: RequestHandler = async (
   }
 
   try {
-    const user = await findActiveUserById(
+    const account = await findActiveUserById(
       claims.userId
     );
 
-    if (!user || user.role !== claims.role) {
+    if (!account || account.role !== claims.role || account.tokenVersion !== claims.tokenVersion) {
       unauthorized(res);
       return;
     }
 
+    const { tokenVersion, ...user } = account;
     req.auth = {
+      tokenVersion,
       userId: user.id,
       role: user.role,
       user,

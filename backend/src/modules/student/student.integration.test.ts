@@ -31,7 +31,7 @@ describe("Student PostgreSQL services", { concurrent: false }, () => {
   beforeAll(async () => {
     connection = await connectTestDatabase();
     database = drizzle({ client: connection.client, schema });
-    expect((await connection.client.query('SELECT count(*)::integer AS total FROM drizzle."__drizzle_migrations"')).rows[0].total).toBe(10);
+    expect((await connection.client.query('SELECT count(*)::integer AS total FROM drizzle."__drizzle_migrations"')).rows[0].total).toBe(11);
   });
   afterAll(async () => { await connection?.close(); });
   async function withFixture(run: (tx: Transaction, f: Awaited<ReturnType<typeof fixture>>) => Promise<void>) {
@@ -493,6 +493,7 @@ describe("Student PostgreSQL services", { concurrent: false }, () => {
         }
           await db1.delete(schema.studentRequests).where(inArray(schema.studentRequests.studentProfileId, f.profileIds));
           await db1.delete(schema.studentProfiles).where(inArray(schema.studentProfiles.id, f.profileIds));
+          await db1.delete(schema.notifications).where(inArray(schema.notifications.userId, f.identities.map((identity) => identity.userId)));
           await db1.delete(schema.users).where(inArray(schema.users.id, f.identities.map((identity) => identity.userId)));
         }
       } finally { await first.close(); await second.close(); }
@@ -542,6 +543,7 @@ describe("Mounted Student API with real JWT and PostgreSQL", { concurrent: false
         }
         await database.delete(schema.studentRequests).where(inArray(schema.studentRequests.studentProfileId, f.profileIds));
         await database.delete(schema.studentProfiles).where(inArray(schema.studentProfiles.id, f.profileIds));
+        await database.delete(schema.notifications).where(inArray(schema.notifications.userId, [...f.identities.map((identity) => identity.userId), employeeId]));
         await database.delete(schema.users).where(inArray(schema.users.id, [...f.identities.map((identity) => identity.userId), employeeId]));
       }
     } finally {

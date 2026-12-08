@@ -71,6 +71,13 @@
       "when": 1796728397723,
       "tag": "0009_employee_demo_signup",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796744669887,
+      "tag": "0010_shared_account_clearance",
+      "breakpoints": true
     }
   ]
 }
