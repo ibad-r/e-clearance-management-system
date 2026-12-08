@@ -1,12 +1,19 @@
 import { connectDemoDatabase } from "./demo-database";
 import { assertDemoMigrations } from "./demo-migrations";
+import { runEmployeeDemoData } from "./employee-demo-seed";
+import { markVerifiedEmployeeDemo } from "./employee-demo-mode";
 import { formatSafeError } from "../../utils/safe-error";
 
 async function start(): Promise<void> {
   const connectionString = process.env.DEMO_DATABASE_URL;
   const connection = await connectDemoDatabase(connectionString);
   try {
-    await assertDemoMigrations(connection.client);
+    if (process.env.EMPLOYEE_DEMO_ENABLED === "true") {
+      await runEmployeeDemoData(connection.client, false);
+      markVerifiedEmployeeDemo(connectionString);
+    } else {
+      await assertDemoMigrations(connection.client);
+    }
   } finally {
     await connection.close();
   }

@@ -40,6 +40,7 @@ export async function loadSequentialTemplate(tx: Executor, categoryId: string, e
     ...row,
     rule: { id: row.ruleId, code: row.code, metricKey: row.metricKey, operator: row.operator, expectedValue: row.expectedValue },
   })), ids);
+  const noRecordDepartments = config.noRecordDepartmentsByEmployee?.[employeeId];
   return {
     templateId: template.id,
     stages: mappings.map(mapping => ({
@@ -53,6 +54,9 @@ export async function loadSequentialTemplate(tx: Executor, categoryId: string, e
         catalogVersion: config.catalogVersion,
         datasetVersion: config.datasetVersion,
         completeDemoEmployeeId: employeeId,
+        ...(noRecordDepartments
+          ? { demoRecordExpected: !noRecordDepartments.includes(mapping.departmentId) }
+          : {}),
         templateVersion: template.version,
         failedReason: visibleText(config.visibleReasons[mapping.ruleId]?.failed),
         incompleteReason: visibleText(config.visibleReasons[mapping.ruleId]?.incomplete),
@@ -90,9 +94,12 @@ export async function runSequentialVerification(tx: Executor, caseId: string) {
     )).for("share");
     const datasetVersion = stage.ruleSnapshot.datasetVersion;
     if (typeof datasetVersion !== "string") throw invalidConfig();
-    const result = decideSequentialDepartment(stage.ruleSnapshot, record
-      ? { kind: "PRESENT", metrics: record.values }
-      : { kind: "ABSENT", datasetVersion });
+    const expected = stage.ruleSnapshot.demoRecordExpected;
+    const result = decideSequentialDepartment(stage.ruleSnapshot, typeof expected === "boolean" && expected !== !!record
+      ? { kind: "UNAVAILABLE" }
+      : record
+        ? { kind: "PRESENT", metrics: record.values }
+        : { kind: "ABSENT", datasetVersion });
     const status = result.status === "ACTION_REQUIRED" ? "OUTSTANDING"
       : result.status === "NOT_APPLICABLE" ? "SKIPPED"
       : result.status === "INCOMPLETE" ? "CHECKING" : "CLEARED";

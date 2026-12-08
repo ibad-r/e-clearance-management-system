@@ -14,13 +14,14 @@ describe("Canonical OpenAPI delivered clearance contract", () => {
   it("validates as OpenAPI with all local references resolved", async () => {
     await expect(SwaggerParser.validate(path, { resolve: { external: false } })).resolves.toHaveProperty("openapi", "3.0.3");
   });
-  it("marks exactly sixteen mounted Auth, Student and Employee operations implemented", () => {
+  it("marks the mounted Auth, Student and Employee operations implemented", () => {
     const live = Object.entries(contract.paths).flatMap(([route, item]) => Object.entries(item as Record<string, { [key: string]: unknown }>).filter(([, operation]) => operation["x-implementation-status"] === "implemented").map(([method]) => method.toUpperCase() + " " + route));
     expect(live.sort()).toEqual([
       "POST /auth/login", "GET /auth/me",
       "POST /auth/student/signup/start", "POST /auth/student/signup/verify", "POST /auth/student/signup/complete",
       "GET /student/profile", "GET /student/dashboard", "POST /student/requests", "GET /student/requests",
       "GET /student/requests/{requestId}", "POST /student/requests/{requestId}/recheck",
+      "POST /auth/employee/signup/start", "POST /auth/employee/signup/verify", "POST /auth/employee/signup/complete",
       "GET /employee/profile", "POST /employee/cases", "GET /employee/cases", "GET /employee/cases/{caseId}",
       "POST /employee/issues/{issueId}/resolutions",
     ].sort());

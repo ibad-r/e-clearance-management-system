@@ -49,3 +49,5 @@ The example omits remaining CaseDetail fields for readability. Both decisions ar
 ## Demo and review limits
 
 `EMPLOYEE_SEQUENTIAL_CONFIG_PATH` supplies server-only JSON: catalogVersion, datasetVersion, catalogByCategory (exactly fourteen ordered distinct department UUIDs per configured category), completeDemoEmployeeIds (verified complete fictional dataset), optional resolutionEvidence entries scoped by employeeId, departmentId and reference with rule, metrics, datasetVersion; visibleReasons. An active matching category template and valid rules must exist in the DB. Missing data is NOT_APPLICABLE only within a configured complete demo dataset; missing or malformed configuration does not clear. Never publish credentials or real evidence. Existing Student configuration remains separate. Historical pending HR disposition requires supervisor approval. The Issue #26 OpenAPI generator is historical; do not rerun it to regenerate this new contract. Full regression results and deployment/mobile integration remain to be verified.
+
+For the 15-profile Employee signup and clearance demo, see [Issue #47](employee-demo-47.md).

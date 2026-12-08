@@ -13,11 +13,12 @@ function endpoint(
   status: number,
   rejectedCode: string,
   rejectedMessage: string,
+  audience: string,
 ): RequestHandler {
   return async (req, res) => {
     res.set("Cache-Control", "no-store");
     const unavailable = () => {
-      res.status(503).json({ error: { code: "SIGNUP_UNAVAILABLE", message: "Student signup is temporarily unavailable" } });
+      res.status(503).json({ error: { code: "SIGNUP_UNAVAILABLE", message: `${audience} signup is temporarily unavailable` } });
     };
     try {
       const parsed = schema.safeParse(req.body);
@@ -40,13 +41,22 @@ function endpoint(
 
 // Dependency injection allows mounted HTTP tests with fictional stores. The
 // application must supply the approved persistent adapter before signup is enabled.
-export function createStudentSignupRouter(service?: StudentSignupService) {
+export function createSignupRouter(
+  schemas: { start: ZodType; verify: ZodType; complete: ZodType },
+  audience: "Student" | "Employee",
+  service?: StudentSignupService,
+) {
   const router = Router();
-  router.post("/start", endpoint(signupStartSchema, service?.start, 202,
-    "SIGNUP_UNAVAILABLE", "Student signup is temporarily unavailable"));
-  router.post("/verify", endpoint(signupVerifySchema, service?.verify, 200,
-    "INVALID_SIGNUP_CODE", "Invalid or expired verification code"));
-  router.post("/complete", endpoint(signupCompleteSchema, service?.complete, 201,
-    "INVALID_SIGNUP_PROOF", "Invalid or expired signup proof"));
+  router.post("/start", endpoint(schemas.start, service?.start, 202,
+    "SIGNUP_UNAVAILABLE", `${audience} signup is temporarily unavailable`, audience));
+  router.post("/verify", endpoint(schemas.verify, service?.verify, 200,
+    "INVALID_SIGNUP_CODE", "Invalid or expired verification code", audience));
+  router.post("/complete", endpoint(schemas.complete, service?.complete, 201,
+    "INVALID_SIGNUP_PROOF", "Invalid or expired signup proof", audience));
   return router;
+}
+
+export function createStudentSignupRouter(service?: StudentSignupService) {
+  return createSignupRouter({ start: signupStartSchema, verify: signupVerifySchema, complete: signupCompleteSchema },
+    "Student", service);
 }

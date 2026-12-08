@@ -11,6 +11,7 @@ export const sequentialConfigSchema = z.strictObject({
     .refine(ids => new Set(ids).size === 14)),
   // Only explicitly verified fictional employees whose complete 14-area dataset is loaded.
   completeDemoEmployeeIds: z.array(uuid).refine(ids => new Set(ids).size === ids.length),
+  noRecordDepartmentsByEmployee: z.record(uuid, z.array(uuid)).optional(),
   // Server-owned fictional proof records. Never accept client-provided metrics.
   resolutionEvidence: z.array(z.strictObject({
     employeeId: uuid,
