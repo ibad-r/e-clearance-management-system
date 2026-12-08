@@ -56,8 +56,21 @@ async function main() {
   assert.equal(stillPaused.status, "ACTION_REQUIRED");
   assert.match(stillPaused.stages[0].outstandingNote, /Outstanding demo items: 2/);
   assert.equal(stillPaused.issues.length, 1);
+  assert.equal(stillPaused.currentDepartmentId, initial.currentDepartmentId);
+  assert.equal(stillPaused.stages[0].status, "ACTION_REQUIRED");
+  assert.ok(stillPaused.stages.slice(1).every(stage => stage.status === "WAITING"));
   assert.equal(update(initial.id, 1, 0).changed, true);
   assert.equal(update(initial.id, 1, 0).changed, false);
+
+  const refreshed = await fetch(api + `/employee/cases/${initial.id}`, {
+    headers: { authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(10000),
+  });
+  assert.equal(refreshed.status, 200);
+  const { data: beforeRecheck } = await refreshed.json();
+  assert.equal(beforeRecheck.currentDepartmentId, initial.currentDepartmentId);
+  assert.equal(beforeRecheck.stages[0].status, "ACTION_REQUIRED");
+  assert.ok(beforeRecheck.stages.slice(1).every(stage => stage.status === "WAITING"));
 
   const resumed = await recheck(initial.currentDepartmentId);
   assert.equal(resumed.id, initial.id);

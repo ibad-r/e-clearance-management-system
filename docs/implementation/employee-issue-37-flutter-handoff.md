@@ -33,7 +33,12 @@ Render the returned reason and stages. The current area stays `ACTION_REQUIRED`
 until the backend record clears. On clearance the server evaluates the next
 area. Later areas show `WAITING` until reached. On
 `409 CLEARANCE_STAGE_CHANGED`, reload the case before rechecking again.
-The screen needs only the recheck button and the server-returned status and reason.
+The Employee issue screen displays the server-returned status and reason and
+exposes **Recheck Clearance** as its only resolution action. Remove any legacy
+file picker, camera or gallery, attachment, evidence note or reference field,
+and evidence accepted or rejected submission controls from this screen.
+A regular GET refresh displays the persisted case. Only the recheck POST
+evaluates the latest department record.
 Follow the [Issue #47 demo guide](employee-demo-47.md) for the guarded data update.
 
 ## Completion and errors
