@@ -55,24 +55,7 @@ function signupTransaction(tx: StudentMockTransaction) {
     async saveChallenge(challenge: SignupChallenge): Promise<void> {
       await tx.insert(challenges).values(challenge).onConflictDoUpdate({ target: challenges.email, set: challenge });
     },
-    async takeRateLimit(key: string, now: number, windowMs: number, maximum: number): Promise<boolean> {
-      if (!Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(windowMs) || windowMs < 1
-        || !Number.isSafeInteger(now + windowMs) || !Number.isSafeInteger(maximum) || maximum < 1) {
-        throw new Error("Invalid signup rate limit policy");
-      }
-      const rate = studentSignupRateLimits;
-      const expiresAt = now + windowMs;
-      const expired = sql`${rate.expiresAt} <= ${now}`;
-      const rows = await tx.insert(rate).values({ key, expiresAt, attempts: 1 }).onConflictDoUpdate({
-        target: rate.key,
-        set: {
-          expiresAt: sql`case when ${expired} then ${expiresAt} else ${rate.expiresAt} end`,
-          attempts: sql`case when ${expired} then 1 else ${rate.attempts} + 1 end`,
-        },
-        setWhere: sql`${expired} or ${rate.attempts} < ${maximum}`,
-      }).returning({ key: rate.key });
-      return rows.length === 1;
-    },
+    takeRateLimit: (key: string, now: number, windowMs: number, maximum: number) => takeSignupRateLimit(tx, key, now, windowMs, maximum),
     async createStudent(account: StudentAccountInsert): Promise<void> {
       await insertStudentAccount(tx, account);
     },
@@ -86,4 +69,23 @@ export function createPostgresStudentSignupStore(database: StudentMockDatabase) 
       return database.transaction((tx) => work(signupTransaction(tx)));
     },
   };
+}
+
+export async function takeSignupRateLimit(tx: StudentMockTransaction, key: string, now: number, windowMs: number, maximum: number): Promise<boolean> {
+  if (!Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(windowMs) || windowMs < 1
+    || !Number.isSafeInteger(now + windowMs) || !Number.isSafeInteger(maximum) || maximum < 1) {
+    throw new Error("Invalid signup rate limit policy");
+  }
+  const rate = studentSignupRateLimits;
+  const expiresAt = now + windowMs;
+  const expired = sql`${rate.expiresAt} <= ${now}`;
+  const rows = await tx.insert(rate).values({ key, expiresAt, attempts: 1 }).onConflictDoUpdate({
+    target: rate.key,
+    set: {
+      expiresAt: sql`case when ${expired} then ${expiresAt} else ${rate.expiresAt} end`,
+      attempts: sql`case when ${expired} then 1 else ${rate.attempts} + 1 end`,
+    },
+    setWhere: sql`${expired} or ${rate.attempts} < ${maximum}`,
+  }).returning({ key: rate.key });
+  return rows.length === 1;
 }

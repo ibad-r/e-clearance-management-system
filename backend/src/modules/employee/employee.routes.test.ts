@@ -86,7 +86,7 @@ function mockService() {
     createCase: vi.fn<EmployeeCaseService["createCase"]>().mockResolvedValue(employeeCase),
     listCases: vi.fn<EmployeeCaseService["listCases"]>().mockResolvedValue([employeeCase]),
     getCase: vi.fn<EmployeeCaseService["getCase"]>().mockResolvedValue(employeeCase),
-    submitResolution: vi.fn<EmployeeCaseService["submitResolution"]>(),
+    recheckClearance: vi.fn<EmployeeCaseService["recheckClearance"]>(),
   } satisfies EmployeeCaseService;
 }
 
@@ -341,7 +341,7 @@ describe("prepared employee routes with test-only verified principals", () => {
   });
 });
 
-describe("Issue 37 sequential response and evidence routes", () => {
+describe("Issue 37 sequential response and recheck routes", () => {
   it("does not expose a premature certificate ID", async () => {
     const { app, service } = testApp(() => identity);
     service.getCase.mockResolvedValue({ ...employeeCase, workflow: "EMPLOYEE_SEQUENTIAL_V1",
@@ -350,22 +350,17 @@ describe("Issue 37 sequential response and evidence routes", () => {
     expect(response.status).toBe(200);
     expect(response.body.data).toMatchObject({ certificateEligible: false, certificateId: null, currentDepartmentId: stageId });
   });
-  it("passes validated evidence and trusted identity to the service", async () => {
+  it("passes the department UUID and trusted identity to recheck", async () => {
     const { app, service } = testApp(() => identity);
-    const issueId = randomUUID();
-    const input = { submissionId: randomUUID(), explanation: "Fictional evidence", evidenceReference: "demo-proof-01" };
-    service.submitResolution.mockResolvedValue({ resolutionId: input.submissionId, decision: "REJECTED", case: employeeCase });
-    const response = await request(app).post(`${prefix}/issues/${issueId}/resolutions`).send(input);
-    expect(response.status).toBe(201);
-    expect(service.submitResolution).toHaveBeenCalledExactlyOnceWith(identity, issueId, input);
-    expect(response.body.data.decision).toBe("REJECTED");
+    const input = { departmentId: stageId };
+    service.recheckClearance.mockResolvedValue(employeeCase);
+    await request(app).post(`${prefix}/cases/${caseId}/recheck`).send(input).expect(200);
+    expect(service.recheckClearance).toHaveBeenCalledExactlyOnceWith(identity, caseId, input);
   });
-  it("rejects a forged acceptance before invoking the evidence service", async () => {
+  it("rejects client clearance results and retires employee evidence submission", async () => {
     const { app, service } = testApp(() => identity);
-    const response = await request(app).post(`${prefix}/issues/${randomUUID()}/resolutions`).send({
-      submissionId: randomUUID(), explanation: "Fictional evidence", evidenceReference: "demo-proof-01", accepted: true,
-    });
-    expect(response.status).toBe(422);
-    expect(service.submitResolution).not.toHaveBeenCalled();
+    await request(app).post(`${prefix}/cases/${caseId}/recheck`).send({ departmentId: stageId, accepted: true }).expect(422);
+    await request(app).post(`${prefix}/issues/${randomUUID()}/resolutions`).send({}).expect(404);
+    expect(service.recheckClearance).not.toHaveBeenCalled();
   });
 });

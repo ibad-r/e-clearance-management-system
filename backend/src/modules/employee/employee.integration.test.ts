@@ -298,7 +298,7 @@ describe("employee clearance database services", { concurrent: false }, () => {
         questionnaireAnswers: null, questionnaireVersion: null, departmentRecommendation: null,
         hrSelection: null, confirmedDepartmentIds: [], certificateEligible: false });
       expect(created.stages.map(stage => stage.departmentId)).toEqual(fixture.sequentialDepartmentIds);
-      expect(created.stages.map(stage => stage.status)).toEqual(["ACTION_REQUIRED", ...Array(13).fill("LOCKED")]);
+      expect(created.stages.map(stage => stage.status)).toEqual(["ACTION_REQUIRED", ...Array(13).fill("WAITING")]);
       expect(created.approvals).toEqual([]);
       const [stored] = await tx.select().from(schema.clearanceRequests).where(eq(schema.clearanceRequests.id, created.id));
       expect(stored).toMatchObject({ templateId: fixture.templateId, questionnaireSnapshot: null,

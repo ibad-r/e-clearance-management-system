@@ -241,3 +241,5 @@ Remove-Item Env:DEMO_DATABASE_URL, Env:DEMO_POSTGRES_PASSWORD, Env:DEMO_DATABASE
 Restart with the same reviewed Compose project/volume and role password. No reset,
 drop, truncate or volume-deletion procedure is part of this setup. Leave Draft
 PR #12 unmerged; review the new setup code before any commit or push.
+
+For the separate 14-area Employee demo, see [Issue #47](employee-demo-47.md).

@@ -21,6 +21,7 @@ const reviewed = [
   { tag: "0006_questionnaire_shape_and_legacy_cancellation", when: 1795614325469, hash: "b2b7ef20d28d315bfa5099737e187b4538ec17bc7ce4543ecfe7b79b6f464edd" },
   { tag: "0007_student_mock_and_signup", when: 1796119937845, hash: "47ef7ed0252323eeeea06bea8e38a40feca9e354dd9e4be957e6388a3ee006ca" },
   { tag: "0008_student_coordination_no_documents", when: 1796446935900, hash: "39c6a0e54ee1cfc55eec2bc5da3620d6d4df45f0057c42ad71bd1d85a6d4b1f3" },
+  { tag: "0009_employee_demo_signup", when: 1796728397723, hash: "b524689395746be78174cb690c59c93ab049fcb0a74ab08fadc16388d40858e8" },
 ] as const;
 
 export function reviewedDemoMigrations() {
@@ -61,6 +62,7 @@ const studentMockTables = [
   "uni_mock.students", "uni_mock.department_records", "uni_mock.library_loans", "uni_mock.fee_challans",
   "uni_mock.service_holds", "uni_mock.lab_issues", "uni_mock.coordination_docs",
 ];
+const employeeSignupTables = ["public.employee_signup_challenges"];
 const employeeEnums = ["approval_status", "clearance_request_status", "clearance_stage_status", "issue_status", "rule_operator", "user_role"].map((name) => "public." + name);
 const studentEnums = ["student_applicability", "student_department_code", "student_department_status", "student_request_reason", "student_request_status"].map((name) => "public." + name);
 
@@ -88,7 +90,7 @@ export async function inspectDemoMigrations(client: PoolClient): Promise<DemoMig
     SELECT 'schema', nspname FROM pg_namespace WHERE nspname = 'uni_mock'
   `);
   const tableCount = objects.rows.filter((row) => row.kind === "relation"
-    && [...employeeTables, ...studentTables, ...studentMockTables].includes(row.name)).length;
+    && [...employeeTables, ...studentTables, ...studentMockTables, ...employeeSignupTables].includes(row.name)).length;
   const enumCount = objects.rows.filter((row) => row.kind === "enum").length;
   if (objects.rows.length === 0) return { state: "empty", migrationCount: 0, tableCount: 0, enumCount: 0 };
   const blocked = (migrationCount: number): DemoMigrationInspection => ({
@@ -102,7 +104,7 @@ export async function inspectDemoMigrations(client: PoolClient): Promise<DemoMig
   const count = ledger.rows.length;
   if (count < 1 || count > expected.length || ledger.rows.some((row, index) =>
     row.hash !== expected[index]?.hash || row.created_at !== String(expected[index]?.folderMillis))) return blocked(count);
-  const tables = [...employeeTables, ...(count >= 3 ? studentTables : []), ...(count >= 8 ? studentMockTables : [])];
+  const tables = [...employeeTables, ...(count >= 3 ? studentTables : []), ...(count >= 8 ? studentMockTables : []), ...(count >= 10 ? employeeSignupTables : [])];
   const enums = count >= 3 ? [...employeeEnums, ...studentEnums] : employeeEnums;
   const allowedRelations = [...tables, "drizzle.__drizzle_migrations", "drizzle.__drizzle_migrations_id_seq"];
   const hasMockSchema = objects.rows.some((row) => row.kind === "schema" && row.name === "uni_mock");

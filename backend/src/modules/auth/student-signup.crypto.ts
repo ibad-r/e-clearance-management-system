@@ -20,26 +20,26 @@ export function matchesSignupDigest(expected: string, actual: string): boolean {
   return timingSafeEqual(Buffer.from(expected, "hex"), Buffer.from(actual, "hex"));
 }
 
-export function createSignupDigests(secret: Buffer) {
+export function createSignupDigests(secret: Buffer, namespace: "student" | "employee" = "student") {
   if (secret.length < 32) throw new Error("Signup digest key must contain at least 32 bytes");
   const key = Buffer.from(secret);
   const digest = (parts: string[]) => createHmac("sha256", key)
     .update(JSON.stringify(parts), "utf8").digest("hex");
   return {
     otp(binding: OtpBinding, otp: string): string {
-      return digest(["student-signup-otp-v1", binding.challengeId, binding.email, binding.sapId, otp]);
+      return digest([`${namespace}-signup-otp-v1`, binding.challengeId, binding.email, binding.sapId, otp]);
     },
     // The keyed lookup identifies a single persisted challenge. That challenge
     // retains the original email and SAP ID; complete must recheck the roster.
     proof(proof: string): string {
-      return digest(["student-signup-proof-v1", proof]);
+      return digest([`${namespace}-signup-proof-v1`, proof]);
     },
   };
 }
 
-export function readSignupDigestKey(value = process.env.STUDENT_SIGNUP_HMAC_KEY): Buffer {
+export function readSignupDigestKey(value = process.env.STUDENT_SIGNUP_HMAC_KEY, setting = "STUDENT_SIGNUP_HMAC_KEY"): Buffer {
   if (!value || !/^[a-fA-F0-9]{64}$/.test(value)) {
-    throw new Error("STUDENT_SIGNUP_HMAC_KEY must be a server-only 32-byte hexadecimal key");
+    throw new Error(`${setting} must be a server-only 32-byte hexadecimal key`);
   }
   return Buffer.from(value, "hex");
 }
