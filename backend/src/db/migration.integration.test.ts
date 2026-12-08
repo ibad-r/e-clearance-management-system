@@ -300,6 +300,7 @@ describe("Employee clearance initial migration", { concurrent: false }, () => {
       ["issue_resolutions", "issue_id", "clearance_issues"],
       ["issue_resolutions", "submitted_by_id", "users"],
       ["certificates", "request_id", "clearance_requests"],
+      ["certificates", "student_request_id", "student_requests"],
       ["audit_logs", "actor_user_id", "users"],
       ["audit_logs", "request_id", "clearance_requests"],
       ["notifications", "user_id", "users"],
@@ -392,7 +393,7 @@ describe("Employee clearance initial migration", { concurrent: false }, () => {
       // The migrator skips recorded timestamps without validating their SQL hash.
       expect(history.rows).toEqual(expectedHistory);
       expect(objects.rows.filter((row) => row.kind === "r" && row.name.startsWith("public.")))
-        .toHaveLength(tableNames.length + 3);
+        .toHaveLength(tableNames.length + 4);
       expect(objects.rows.filter((row) => row.kind === "r" && row.name.startsWith("uni_mock.")))
         .toHaveLength(8);
       return { objects: objects.rows, history: history.rows };

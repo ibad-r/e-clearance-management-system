@@ -2,6 +2,7 @@ import {
   boolean,
   date,
   index,
+  integer,
   pgTable,
   text,
   timestamp,
@@ -14,6 +15,7 @@ import { userRoleEnum } from "./enums";
 export const users = pgTable("users", {
   id: uuid("id").defaultRandom().primaryKey(),
   email: text("email").notNull().unique("users_email_unique"),
+  tokenVersion: integer("token_version").notNull().default(0),
   passwordHash: text("password_hash").notNull(),
   fullName: text("full_name").notNull(),
   role: userRoleEnum("role").notNull(),

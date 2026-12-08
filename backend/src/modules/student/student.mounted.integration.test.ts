@@ -104,6 +104,7 @@ describe("Issue 45 mounted PostgreSQL Student flows", () => {
               await tx.delete(s.studentRequests).where(inArray(s.studentRequests.id, requestIds));
             }
             await tx.delete(s.studentProfiles).where(inArray(s.studentProfiles.id, profileIds));
+            await tx.delete(s.notifications).where(inArray(s.notifications.userId, profiles.map(p => p.userId)));
             await tx.delete(s.users).where(inArray(s.users.id, profiles.map(p => p.userId)));
           }
           await tx.delete(s.studentSignupChallenges).where(inArray(s.studentSignupChallenges.sapId, ids));

@@ -1,3 +1,4 @@
+import { notify } from "../account/notification-events";
 import { randomUUID } from "node:crypto";
 import { and, count, desc, eq, ne } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -121,7 +122,7 @@ export function createStudentService(database: StudentDatabase, options: Student
   const resolveApplicability = options.resolveApplicability ?? initialApplicability;
 
   async function createSequential(tx: Writer, profile: StudentProfile & { profileId: string },
-    input: StudentSubmission, provider: MockDataProvider): Promise<StudentRequest> {
+    input: StudentSubmission, provider: MockDataProvider, userId: string): Promise<StudentRequest> {
     // Read and validate everything BEFORE writing, so bad data creates nothing.
     const { data, inputs } = await readSequentialData(provider, profile.sapId, tx);
     const result = evaluateSequential(inputs);
@@ -141,6 +142,11 @@ export function createStudentService(database: StudentDatabase, options: Student
         studentVisibleRemarks: status === "ACTION_REQUIRED" ? studentSafeReason(item.departmentCode, data) : null,
         verificationSnapshot: sequentialSnapshot(status, now, null, departmentEvidence(data, item.departmentCode)), createdAt: now, updatedAt: now };
     })).returning();
+    await notify(tx, userId, "STUDENT", "SUBMITTED", created.id);
+    for (const dep of saved) {
+      if (dep.status === "ACTION_REQUIRED" || dep.status === "CLEARED") await notify(tx, userId, "STUDENT", dep.status, dep.id);
+    }
+    if (result.complete) await notify(tx, userId, "STUDENT", "COMPLETED", created.id);
     for (const dep of saved) await auditDepartment(tx, created.id, dep, null, result.statuses[dep.departmentCode], 1, now, departmentEvidence(data, dep.departmentCode));
     if (result.complete) await auditCompleted(tx, created.id, now);
     return requestDetail(tx, created);
@@ -165,7 +171,7 @@ export function createStudentService(database: StudentDatabase, options: Student
               || input.program !== profile.program || input.semester !== profile.semester) {
               throw new StudentApiError(422, "PROFILE_MISMATCH", "Submitted details must match the Student profile");
             }
-            if (options.sequentialDataProvider) return createSequential(tx, profile, input, options.sequentialDataProvider);
+            if (options.sequentialDataProvider) return createSequential(tx, profile, input, options.sequentialDataProvider, principal.userId);
             const determinations = validateDeterminations(await resolveApplicability(Object.freeze(profileView(profile))));
             const reference = generateReference();
             if (typeof reference !== "string" || reference.trim().length === 0) throw new Error("Reference generator failed");
@@ -179,7 +185,15 @@ export function createStudentService(database: StudentDatabase, options: Student
               applicabilitySource: item.source, status: item.applicability === "NOT_REQUIRED" ? "NOT_REQUIRED" as const : "PENDING" as const,
               createdAt: now,
             })));
-            return requestDetail(tx, await verifyStudentRequest(tx, created, options.evidenceProvider ?? unavailableStudentEvidence, options));
+            const evaluated = await verifyStudentRequest(tx, created, options.evidenceProvider ?? unavailableStudentEvidence, options);
+            const detail = await requestDetail(tx, evaluated);
+            await notify(tx, principal.userId, "STUDENT", "SUBMITTED", created.id);
+            const departments = await tx.select().from(studentRequestDepartments).where(eq(studentRequestDepartments.requestId, created.id));
+            for (const dep of departments) {
+              if (dep.status === "ACTION_REQUIRED" || dep.status === "CLEARED") await notify(tx, principal.userId, "STUDENT", dep.status, dep.id);
+            }
+            if (evaluated.status === "COMPLETED") await notify(tx, principal.userId, "STUDENT", "COMPLETED", created.id);
+            return detail;
           });
         } catch (error) {
           const failure = databaseFailure(error);
@@ -245,13 +259,19 @@ export function createStudentService(database: StudentDatabase, options: Student
                 verificationSnapshot: sequentialSnapshot(status, now, dep.verificationSnapshot, evidence) })
                 .where(eq(studentRequestDepartments.id, dep.id));
               const attemptNumber = Number(dep.verificationSnapshot?.attempt ?? 0) + 1;
+              if (dep.status !== savedStatus(status) && (status === "ACTION_REQUIRED" || status === "CLEARED")) {
+                await notify(tx, principal.userId, "STUDENT", status, dep.id, String(attemptNumber));
+              }
               await auditDepartment(tx, row.id, dep, current ?? dep.status, status, attemptNumber, now, evidence);
             }
             const [saved] = await tx.update(studentRequests)
               .set({ updatedAt: now, status: result.complete ? "COMPLETED" : "IN_PROGRESS", closedAt: result.complete ? now : null })
               .where(eq(studentRequests.id, row.id)).returning();
             if (!saved) throw new Error("Student request update failed");
-            if (result.complete) await auditCompleted(tx, row.id, now);
+            if (result.complete) {
+              await auditCompleted(tx, row.id, now);
+              await notify(tx, principal.userId, "STUDENT", "COMPLETED", row.id);
+            }
             return requestDetail(tx, saved);
           });
         } catch (error) {

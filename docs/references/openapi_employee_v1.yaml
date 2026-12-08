@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: E-Clearance API - Student automation and Employee sequential clearance
-  version: 1.6.0
+  version: 1.7.0
   description: "Shared authentication, roster-based Student OTP signup, six Student clearance operations and Employee sequential clearance. Student mock verification and signup delivery are explicitly configured. Historical designs remain marked unimplemented or retired. No Student department PATCH exists."
   x-student-contract-status: implemented
   x-student-decision-register: ../implementation/student-api-contract.md
@@ -705,128 +705,178 @@ paths:
       x-production-mounted: true
   /notifications:
     get:
-      tags:
-        - Notifications
       summary: List own in-app notifications
-      description: Unimplemented legacy design. Only own notifications.
-      operationId: get_notifications
-      x-required-roles:
-        - AUTHENTICATED
-      x-implementation-priority: P1
+      x-implementation-status: implemented
       responses:
-        "200":
-          description: Success
+        '200':
+          description: Own notifications and total unread count
           content:
             application/json:
               schema:
                 type: object
+                additionalProperties: false
+                required:
+                - data
                 properties:
                   data:
-                    $ref: "#/components/schemas/NotificationList"
-                required:
-                  - data
-                additionalProperties: false
-        "400":
-          description: Invalid request
+                    type: object
+                    additionalProperties: false
+                    required:
+                    - items
+                    - unreadCount
+                    - nextOffset
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          additionalProperties: false
+                          required:
+                          - id
+                          - type
+                          - title
+                          - message
+                          - createdAt
+                          - readAt
+                          properties:
+                            id:
+                              type: string
+                              format: uuid
+                            type:
+                              type: string
+                              enum:
+                              - SUBMITTED
+                              - ACTION_REQUIRED
+                              - CLEARED
+                              - COMPLETED
+                              - CERTIFICATE_ISSUED
+                            title:
+                              type: string
+                            message:
+                              type: string
+                            createdAt:
+                              type: string
+                              format: date-time
+                            readAt:
+                              type: string
+                              format: date-time
+                              nullable: true
+                      unreadCount:
+                        type: integer
+                      nextOffset:
+                        type: integer
+                        nullable: true
+        '400':
+          description: VALIDATION_ERROR
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
-        "401":
-          description: Not authenticated
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid or expired token
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
-        "403":
-          description: Not authorized
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Student or Employee account required
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
-        "404":
-          description: Not found or hidden by access policy
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "409":
-          description: Invalid state transition or duplicate active request
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "422":
-          description: Semantic validation failed
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-      x-implementation-status: legacy-planned-unimplemented
-      x-production-mounted: false
-  /notifications/{notificationId}/read:
-    patch:
-      tags:
-        - Notifications
-      summary: Mark own notification read
-      description: Unimplemented legacy design. Idempotent when already read.
-      operationId: patch_notifications__notificationId__read
+                $ref: '#/components/schemas/Error'
       x-required-roles:
-        - AUTHENTICATED
-      x-implementation-priority: P1
+      - STUDENT
+      - EMPLOYEE
       parameters:
-        - $ref: "#/components/parameters/notificationId"
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 100000
+          default: 0
+      - name: unread
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - 'true'
+          - 'false'
+      description: Newest first, with a stable ID tie-breaker. unread=true filters to unread notifications; false or omission
+        returns all.
+  /notifications/read-all:
+    post:
+      summary: Mark own notifications as read
+      x-implementation-status: implemented
       responses:
-        "200":
-          description: Success
+        '204':
+          description: Success with empty body
+        '401':
+          description: Invalid or expired token
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  data:
-                    $ref: "#/components/schemas/NotificationItem"
-                required:
-                  - data
-                additionalProperties: false
-        "400":
-          description: Invalid request
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Student or Employee account required
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
-        "401":
-          description: Not authenticated
+                $ref: '#/components/schemas/Error'
+      x-required-roles:
+      - STUDENT
+      - EMPLOYEE
+  /notifications/{notificationId}/read:
+    post:
+      summary: Mark an owned notification as read
+      x-implementation-status: implemented
+      responses:
+        '204':
+          description: Success with empty body
+        '400':
+          description: VALIDATION_ERROR
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
-        "403":
-          description: Not authorized
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid or expired token
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
-        "404":
-          description: Not found or hidden by access policy
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Student or Employee account required
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
-        "409":
-          description: Invalid state transition or duplicate active request
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND for a missing or foreign notification
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
-        "422":
-          description: Semantic validation failed
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-      x-implementation-status: legacy-planned-unimplemented
-      x-production-mounted: false
+                $ref: '#/components/schemas/Error'
+      x-required-roles:
+      - STUDENT
+      - EMPLOYEE
+      parameters:
+      - name: notificationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
   /hr/employees:
     get:
       tags:
@@ -2823,6 +2873,332 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+
+  /auth/change-password:
+    post:
+      summary: Change the signed-in account password
+      x-implementation-status: implemented
+      responses:
+        '204':
+          description: Success with empty body
+        '401':
+          description: Invalid or expired token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Student or Employee account required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '400':
+          description: VALIDATION_ERROR or PASSWORD_CHANGE_REJECTED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      x-required-roles:
+      - STUDENT
+      - EMPLOYEE
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - currentPassword
+              - newPassword
+              - confirmPassword
+              properties:
+                currentPassword:
+                  type: string
+                  format: password
+                  minLength: 1
+                  maxLength: 128
+                newPassword:
+                  type: string
+                  format: password
+                  minLength: 12
+                  maxLength: 128
+                confirmPassword:
+                  type: string
+                  format: password
+                  minLength: 12
+                  maxLength: 128
+      description: Passwords must match and differ from the current password. Success invalidates all previously issued access
+        tokens.
+  /auth/forgot-password/start:
+    post:
+      summary: Request a password recovery code
+      x-implementation-status: implemented
+      responses:
+        '202':
+          description: Generic response regardless of account or delivery availability
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - message
+                properties:
+                  message:
+                    type: string
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - email
+              properties:
+                email:
+                  type: string
+                  format: email
+                  maxLength: 254
+      description: Registered university account only; delivery is server-controlled and throttled. Response deliberately does
+        not disclose eligibility or delivery.
+  /auth/forgot-password/verify:
+    post:
+      summary: Exchange a recovery code for a reset proof
+      x-implementation-status: implemented
+      responses:
+        '200':
+          description: One-time proof with lifetime in seconds
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - data
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required:
+                    - resetProof
+                    - expiresIn
+                    properties:
+                      resetProof:
+                        type: string
+                        pattern: ^[a-f0-9]{64}$
+                      expiresIn:
+                        type: integer
+        '400':
+          description: VALIDATION_ERROR or generic INVALID_RECOVERY
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - email
+              - otp
+              properties:
+                email:
+                  type: string
+                  format: email
+                  maxLength: 254
+                otp:
+                  type: string
+                  pattern: ^[0-9]{6}$
+  /auth/forgot-password/reset:
+    post:
+      summary: Reset password using the recovery proof
+      x-implementation-status: implemented
+      responses:
+        '204':
+          description: Success with empty body
+        '400':
+          description: VALIDATION_ERROR or generic INVALID_RECOVERY
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - resetProof
+              - newPassword
+              - confirmPassword
+              properties:
+                resetProof:
+                  type: string
+                  pattern: ^[a-f0-9]{64}$
+                newPassword:
+                  type: string
+                  format: password
+                  minLength: 12
+                  maxLength: 128
+                confirmPassword:
+                  type: string
+                  format: password
+                  minLength: 12
+                  maxLength: 128
+      description: Success consumes the proof and invalidates all previously issued access tokens.
+  /certificates/{clearanceId}/pdf:
+    get:
+      summary: Issue once and download own clearance certificate
+      x-implementation-status: implemented
+      responses:
+        '200':
+          description: PDF with a scannable verification QR and a safe attachment filename
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid or expired token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Student or Employee account required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND for a missing or foreign clearance record
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: CERTIFICATE_INELIGIBLE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: CERTIFICATE_UNAVAILABLE for missing configuration, legacy or revoked record
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      x-required-roles:
+      - STUDENT
+      - EMPLOYEE
+      parameters:
+      - name: clearanceId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      description: Supply the Student request UUID or Employee case UUID for your role. The immutable issued snapshot is reused
+        on repeat downloads.
+  /certificates/verify/{token}:
+    get:
+      summary: Verify a clearance certificate QR token
+      x-implementation-status: implemented
+      responses:
+        '200':
+          description: Valid certificate with minimal public metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - data
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required:
+                    - valid
+                    - reference
+                    - type
+                    - issuedAt
+                    properties:
+                      valid:
+                        type: boolean
+                        enum:
+                        - true
+                      reference:
+                        type: string
+                      type:
+                        type: string
+                        enum:
+                        - STUDENT
+                        - EMPLOYEE
+                      issuedAt:
+                        type: string
+                        format: date-time
+        '404':
+          description: Unknown, invalid or revoked token
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - data
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required:
+                    - valid
+                    properties:
+                      valid:
+                        type: boolean
+                        enum:
+                        - false
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+      description: Only 64-character lowercase hex tokens can verify. Rate limited per IP and globally.
 
 components:
   responses:

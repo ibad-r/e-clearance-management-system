@@ -8,6 +8,7 @@ type UserRole = PublicUser["role"];
 export interface VerifiedAccessToken {
   userId: string;
   role: UserRole;
+  tokenVersion: number;
 }
 
 const JWT_ISSUER = "e-clearance-backend";
@@ -41,9 +42,10 @@ function getTokenLifetime(): number {
 
 export function signAccessToken(
   userId: string,
-  role: UserRole
+  role: UserRole,
+  tokenVersion = 0
 ): string {
-  return jwt.sign({ role }, getJwtSecret(), {
+  return jwt.sign({ role, tokenVersion }, getJwtSecret(), {
     algorithm: "HS256",
     subject: userId,
     issuer: JWT_ISSUER,
@@ -79,8 +81,11 @@ export function verifyAccessToken(
     throw new Error("Invalid access token role");
   }
 
+  const version = payload.tokenVersion ?? 0;
+  if (!Number.isSafeInteger(version) || version < 0) throw new Error("Invalid access token version");
   return {
     userId: payload.sub,
     role: payload.role as UserRole,
+    tokenVersion: version,
   };
 }

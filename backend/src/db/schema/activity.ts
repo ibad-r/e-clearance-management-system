@@ -1,4 +1,5 @@
-import { index, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { userRoleEnum } from "./enums";
 import { users } from "./identity";
 import { clearanceRequests } from "./requests";
 
@@ -16,6 +17,8 @@ export const notifications = pgTable(
       onDelete: "restrict",
       onUpdate: "no action",
     }),
+    recipientRole: userRoleEnum("recipient_role"),
+    eventKey: text("event_key"),
     type: text("type").notNull(),
     title: text("title").notNull(),
     message: text("message").notNull(),
@@ -23,6 +26,7 @@ export const notifications = pgTable(
     readAt: timestamp("read_at", { withTimezone: true }),
   },
   (table) => [
+    uniqueIndex("notifications_event_unique").on(table.userId, table.recipientRole, table.eventKey),
     index("notifications_user_read_idx").on(table.userId, table.readAt),
     index("notifications_request_idx").on(table.requestId),
   ],

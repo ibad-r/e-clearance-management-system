@@ -1,3 +1,5 @@
+import { certificatesRouter } from "./modules/account/certificates";
+import { notificationsRouter } from "./modules/account/notifications";
 import { employeeDemoEnabled } from "./db/demo/employee-demo-mode";
 import { employeeDemoSequentialConfig } from "./db/demo/employee-demo-data";
 import { createEmployeeSignup, employeeSignupSchemas } from "./modules/auth/employee-signup";
@@ -41,6 +43,8 @@ app.get("/health", (_req, res) => {
 });
 
 app.use("/api/v1/auth", authRouter);
+app.use("/api/v1/certificates", certificatesRouter);
+app.use("/api/v1/notifications", notificationsRouter);
 
 const demo = employeeDemoEnabled();
 if (demo) app.use("/api/v1/auth/employee/signup", createSignupRouter(employeeSignupSchemas, "Employee", createEmployeeSignup(db)));
