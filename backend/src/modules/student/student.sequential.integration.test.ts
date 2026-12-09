@@ -80,7 +80,7 @@ describe("Sequential Student clearance with PostgreSQL", { concurrent: false }, 
         LIBRARY: "CLEARED", FEE_DUES: "ACTION_REQUIRED", STUDENT_SERVICE: "WAITING",
         LABORATORY: "WAITING", COORDINATION_OFFICE: "WAITING",
       });
-      expect(created.departments.find((d) => d.departmentCode === "FEE_DUES")!.remarks).toBe("Rs. 2,500 pending.");
+      expect(created.departments.find((d) => d.departmentCode === "FEE_DUES")!.remarks).toBe("Pending Fee & Dues clearance: settle outstanding university fees or dues at the Fee & Dues office.");
 
       data = { ...clear }; // mock payment
       const rechecked = await service.recheckRequest(f.identities[0]!, created.id);
@@ -186,7 +186,7 @@ describe("Sequential Student clearance with PostgreSQL", { concurrent: false }, 
       data = { ...clear, feeDues: { outstandingAmount: 1000 } };
       const rechecked = await service.recheckRequest(f.identities[0]!, created.id);
       expect(rechecked.status).toBe("IN_PROGRESS");
-      expect(rechecked.departments.find((d) => d.departmentCode === "FEE_DUES")!.remarks).toBe("Rs. 1,000 pending.");
+      expect(rechecked.departments.find((d) => d.departmentCode === "FEE_DUES")!.remarks).toBe("Pending Fee & Dues clearance: settle outstanding university fees or dues at the Fee & Dues office.");
     });
   });
 
@@ -226,7 +226,7 @@ describe("Sequential Student clearance with PostgreSQL", { concurrent: false }, 
         LIBRARY: "ACTION_REQUIRED", FEE_DUES: "WAITING", STUDENT_SERVICE: "WAITING",
         LABORATORY: "WAITING", COORDINATION_OFFICE: "WAITING",
       });
-      expect(rechecked.departments.find((d) => d.departmentCode === "LIBRARY")!.remarks).toBe("A library item is pending return.");
+      expect(rechecked.departments.find((d) => d.departmentCode === "LIBRARY")!.remarks).toBe("Pending Library clearance: return issued library books/items.");
     });
   });
 

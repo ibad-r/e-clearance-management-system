@@ -47,13 +47,13 @@ describe("buildSequentialInputs", () => {
   it("partial payment still blocks with the remaining amount", () => {
     const data = { ...clear, feeDues: { outstandingAmount: 1000 } };
     expect(run(data).blockingDepartment).toBe("FEE_DUES");
-    expect(studentSafeReason("FEE_DUES", data)).toBe("Rs. 1,000 pending.");
+    expect(studentSafeReason("FEE_DUES", data)).toBe("Pending Fee & Dues clearance: settle outstanding university fees or dues at the Fee & Dues office.");
   });
 
   it("demo: Rs. 2,500 due then paid then complete", () => {
     const due = { ...clear, feeDues: { outstandingAmount: 2500 } };
     expect(run(due).blockingDepartment).toBe("FEE_DUES");
-    expect(studentSafeReason("FEE_DUES", due)).toBe("Rs. 2,500 pending.");
+    expect(studentSafeReason("FEE_DUES", due)).toBe("Pending Fee & Dues clearance: settle outstanding university fees or dues at the Fee & Dues office.");
     expect(run({ ...due, feeDues: { outstandingAmount: 0 } }).complete).toBe(true);
   });
 

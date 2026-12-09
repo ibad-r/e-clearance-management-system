@@ -45,21 +45,24 @@ export function buildSequentialInputs(data: MockStudentData | undefined): Sequen
   ];
 }
 
-// Student-safe text. Wording is a placeholder until Ibad confirms it.
+// Student-safe text aligned with the Riphah University Clearance Form (RIPHAH/SSD/OFD/Clearance form/2022).
 export function studentSafeReason(code: DepartmentCode, data: MockStudentData): string | null {
   switch (code) {
     case "LIBRARY":
-      if (data.library?.pendingReturn) return "A library item is pending return.";
-      if ((data.library?.unpaidFineAmount ?? 0) > 0) return `A library fine of Rs. ${data.library!.unpaidFineAmount.toLocaleString("en-US")} is unpaid.`;
+      if (data.library?.pendingReturn) return "Pending Library clearance: return issued library books/items.";
+      if ((data.library?.unpaidFineAmount ?? 0) > 0) return "Pending Library clearance: settle unpaid library fine.";
       return null;
     case "FEE_DUES":
       return (data.feeDues?.outstandingAmount ?? 0) > 0
-        ? `Rs. ${data.feeDues!.outstandingAmount.toLocaleString("en-US")} pending.` : null;
+        ? "Pending Fee & Dues clearance: settle outstanding university fees or dues at the Fee & Dues office." : null;
     case "STUDENT_SERVICE":
-      return data.studentService?.openHold ? "An open hold exists with Student Service." : null;
+      return data.studentService?.openHold
+        ? "Pending Student Service Department (SSD) clearance: resolve open student service hold or record requirement." : null;
     case "LABORATORY":
-      return data.laboratory?.required && data.laboratory.pendingItemReturn ? "A laboratory item is pending return." : null;
+      return data.laboratory?.required && data.laboratory.pendingItemReturn
+        ? "Pending Laboratory clearance: return assigned lab equipment or kit." : null;
     case "COORDINATION_OFFICE":
-      return data.coordination?.requiredDocumentMissing ? "A required document has not been submitted." : null;
+      return data.coordination?.requiredDocumentMissing
+        ? "Pending Coordination Office clearance: submit required clearance documents at the Coordination Office." : null;
   }
 }
