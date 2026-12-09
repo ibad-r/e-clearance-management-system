@@ -1,3 +1,4 @@
+import "dotenv/config";
 import { connectDemoDatabase } from "./demo-database";
 import { assertDemoMigrations } from "./demo-migrations";
 import { runEmployeeDemoData } from "./employee-demo-seed";

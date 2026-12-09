@@ -118,10 +118,7 @@ export async function runSequentialVerification(tx: Executor, caseId: string, us
       : status === "CHECKING"
         ? visibleText(stage.ruleSnapshot.incompleteReason) ?? "Verification is incomplete. Contact clearance support."
         : null;
-    const demoCount = result.status === "ACTION_REQUIRED" && expected === true
-      && stage.ruleSnapshot.metricKey === "demo_outstanding_items" ? result.checkedValue : null;
-    const updatedNote = note && typeof demoCount === "number"
-      ? `${note} Outstanding demo items: ${demoCount}.` : note;
+    const updatedNote = note;
     const provenance = {
       source: "EMPLOYEE_SEQUENTIAL_VERIFICATION",
       checkedAt: now.toISOString(), outcome: result.status, reason: result.reason,

@@ -138,7 +138,7 @@ describe("Issue 45 mounted PostgreSQL Student flows", () => {
     expect(created.status).toBe(201);
     const result = created.body.data;
     expect(byCode(result.departments)).toEqual({ LIBRARY: "CLEARED", FEE_DUES: "ACTION_REQUIRED", STUDENT_SERVICE: "WAITING", LABORATORY: "WAITING", COORDINATION_OFFICE: "WAITING" });
-    expect(result.departments.find((row: { departmentCode: string }) => row.departmentCode === "FEE_DUES").remarks).toBe("Rs. 2,500 pending.");
+    expect(result.departments.find((row: { departmentCode: string }) => row.departmentCode === "FEE_DUES").remarks).toBe("Pending Fee & Dues clearance: settle outstanding university fees or dues at the Fee & Dues office.");
     const path = `/api/v1/student/requests/${result.id}/recheck`;
     expect((await request(app).post(path).set("Authorization", `Bearer ${stranger.token}`)).status).toBe(404);
     const database = drizzle({ client: connection!.client, schema: s });

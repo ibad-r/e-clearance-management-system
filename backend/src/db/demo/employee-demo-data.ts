@@ -8,6 +8,23 @@ const areaNames = [
   "Pharmacy", "Head of Department (HOD)",
 ];
 
+const areaFailedReasons = [
+  "Pending HDS clearance: return Employee ID Card, Health Card, and submit Exit Interview Form.",
+  "Pending Finance dues: settle outstanding Loan, Advances, Expense Claims, or Mobile SIM balance.",
+  "Pending university fees or departmental dues need to be cleared.",
+  "Pending IT assets/access: return Laptop, Desktop, USB, Wi-Fi (Wingle), or deactivate university Email ID.",
+  "Pending Operations items: return Fuel Card, Mobile, Visiting Card, Official Stamp, Car Sticker, or Keys.",
+  "Pending CMS clearance: complete pending course/grade/attendance records or CMS account handover.",
+  "Pending ORIC clearance: settle Research Grants, Advances, or Expense Claims.",
+  "Pending Store Section clearance: return store-issued supplies or inventory items.",
+  "Pending Hostel clearance: settle hostel accommodation and utility bills.",
+  "Pending Lab / Office clearance: return assigned lab equipment, keys, or office assets.",
+  "Pending Information Services clearance: return library books or clear information services dues.",
+  "Pending Ward / Nursing Division clearance: complete ward handover or return assigned nursing/clinical items.",
+  "Pending Pharmacy clearance: settle pharmacy dues or return pharmacy stock/items.",
+  "Pending HOD clearance: hand over Official Documents / Records and Department Inventory.",
+];
+
 const serial = (number: number) => String(number).padStart(2, "0");
 const id = (group: number, number: number) =>
   `d4700000-0000-4000-8000-${String(group * 1000 + number).padStart(12, "0")}`;
@@ -69,5 +86,8 @@ export const employeeDemoSequentialConfig: SequentialConfig = {
   noRecordDepartmentsByEmployee: Object.fromEntries(roster.map(({ profile }) => [
     profile.id, pairs.filter(pair => pair.employeeId === profile.id && !pair.record).map(pair => pair.departmentId),
   ])),
-  visibleReasons: {},
+  visibleReasons: Object.fromEntries(rules.map((rule, index) => [
+    rule.id,
+    { failed: areaFailedReasons[index]! },
+  ])),
 };

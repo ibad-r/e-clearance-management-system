@@ -1,3 +1,4 @@
+import "dotenv/config";
 import { runDemoCommand } from "./demo-commands";
 import { formatSafeError } from "../../utils/safe-error";
 
