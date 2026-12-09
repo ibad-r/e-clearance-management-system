@@ -19,6 +19,8 @@
     "demo:student": "tsx src/db/demo/run-demo-students.ts",
     "demo:verify": "tsx src/db/demo/run-demo.ts verify",
     "demo:start": "tsx src/db/demo/start-demo.ts",
+    "demo:panel:install": "npm --prefix demo-panel install",
+    "demo:panel:build": "npm --prefix demo-panel run build",
     "test:demo": "vitest run src/db/demo src/utils/safe-error.test.ts",
     "test": "vitest run --exclude **/*.integration.test.ts --exclude src/db/connection.test.ts",
     "test:integration": "vitest run .integration.test.ts src/db/connection.test.ts",

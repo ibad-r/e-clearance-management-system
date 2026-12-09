@@ -9,7 +9,7 @@ const smtp = { NODE_ENV: "test", STUDENT_SIGNUP_MAIL_MODE: "smtp-test",
   STUDENT_SIGNUP_SMTP_FROM: "sender@example.invalid", STUDENT_SIGNUP_SMTP_TEST_INBOX: fictionalMailpitRecipient,
   STUDENT_SIGNUP_SMTP_HOST: "smtp.example.invalid", STUDENT_SIGNUP_SMTP_PORT: "587",
   STUDENT_SIGNUP_SMTP_USER: "fictional", STUDENT_SIGNUP_SMTP_PASSWORD: "fictional-secret" };
-function config(env = local) {
+function config(env: Record<string, string | undefined> = local) {
   const value = readSignupMailConfig(env);
   if (!value) throw new Error("Expected mail configuration");
   return value;
@@ -38,10 +38,23 @@ describe("Student signup mailer", () => {
     const send = vi.fn(async () => undefined);
     const mailer = createSignupMailer(config(), send);
     await mailer.sendOtp(fictionalMailpitRecipient, "001234");
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ to: fictionalMailpitRecipient, text: expect.stringContaining("001234") }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ to: fictionalMailpitRecipient, text: expect.stringContaining("001234") }), "mailpit");
     await expect(mailer.sendOtp("other@students.riphah.edu.pk", "001234")).rejects.toThrow();
     await expect(mailer.sendOtp(fictionalMailpitRecipient, "12345")).rejects.toThrow();
     expect(send).toHaveBeenCalledTimes(1);
+  });
+  it("routes allowlisted team inboxes to SMTP and other students to Mailpit when fallback is enabled", async () => {
+    const send = vi.fn(async () => undefined);
+    const cfg = config({
+      ...smtp,
+      STUDENT_SIGNUP_SMTP_TEST_INBOX: "56468@students.riphah.edu.pk,56462@students.riphah.edu.pk",
+      STUDENT_SIGNUP_MAILPIT_FALLBACK: "true",
+    });
+    const mailer = createSignupMailer(cfg, send);
+    await mailer.sendOtp("56462@students.riphah.edu.pk", "123456");
+    await mailer.sendOtp("35216@students.riphah.edu.pk", "654321");
+    expect(send).toHaveBeenNthCalledWith(1, expect.objectContaining({ to: "56462@students.riphah.edu.pk" }), "smtp");
+    expect(send).toHaveBeenNthCalledWith(2, expect.objectContaining({ to: "35216@students.riphah.edu.pk" }), "mailpit");
   });
   it("does not expose a raw transport exception", async () => {
     const mailer = createSignupMailer(config(), async () => { throw new Error("secret transport details"); });

@@ -2,6 +2,7 @@ import { certificatesRouter } from "./modules/account/certificates";
 import { notificationsRouter } from "./modules/account/notifications";
 import { employeeDemoEnabled } from "./db/demo/employee-demo-mode";
 import { employeeDemoSequentialConfig } from "./db/demo/employee-demo-data";
+import { createDemoPanelRouter, createDemoPanelStaticRouter } from "./db/demo/demo-panel.routes";
 import { createEmployeeSignup, employeeSignupSchemas } from "./modules/auth/employee-signup";
 import { createSignupRouter } from "./modules/auth/student-signup.routes";
 
@@ -48,6 +49,10 @@ app.use("/api/v1/notifications", notificationsRouter);
 
 const demo = employeeDemoEnabled();
 if (demo) app.use("/api/v1/auth/employee/signup", createSignupRouter(employeeSignupSchemas, "Employee", createEmployeeSignup(db)));
+if ((demo || mockClearanceEnabled) && process.env.NODE_ENV === "development") {
+  app.use("/api/v1/demo-panel", createDemoPanelRouter(db));
+  app.use("/demo-panel", createDemoPanelStaticRouter());
+}
 const sequentialConfig = demo ? employeeDemoSequentialConfig : loadSequentialConfig();
 const employeeService = createEmployeeCaseService(db, {
   ...clearanceOptions.employee,
