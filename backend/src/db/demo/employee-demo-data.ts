@@ -50,12 +50,15 @@ const mappings = departments.map((department, index) => ({
 const roster = Array.from({ length: 15 }, (_, index) => {
   const number = index + 1;
   const suffix = serial(number);
+  const joinYear = 2019 + (index % 5);
+  const joinMonth = String((index % 9) + 1).padStart(2, "0");
   return {
     email: `employee${suffix}@riphah.edu.pk`,
     profile: {
       id: id(6, number), employeeNumber: `DEMO-FC-47-${suffix}`, categoryId: category.id,
       fullName: `Fictional Computing Employee ${suffix}`, designation: "Fictional Lecturer",
       facultyCode: "FC", departmentName: "Fictional Computing Department",
+      joiningDate: `${joinYear}-${joinMonth}-01`,
     },
   };
 });
